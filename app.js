@@ -1,3 +1,8 @@
+const API_OFFICIAL_HOSTS = {
+  users: 'https://users.roblox.com/v1',
+  friends: 'https://friends.roblox.com/v1',
+  thumbnails: 'https://thumbnails.roblox.com/v1'
+};
 const API_HOSTS = {
   users: ['https://users.roproxy.com/v1', 'https://users.roblox.com/v1'],
   friends: ['https://friends.roproxy.com/v1', 'https://friends.roblox.com/v1'],
@@ -25,11 +30,16 @@ if (pageLoader) {
 }
 
 async function fetchApi(api, path, options = {}) {
-  const controllers = API_HOSTS[api].map(() => new AbortController());
-  const attempts = API_HOSTS[api].map((baseUrl, index) => {
+  const officialUrl = `${API_OFFICIAL_HOSTS[api]}${path}`;
+  const urls = [
+    `https://api.allorigins.win/raw?url=${encodeURIComponent(officialUrl)}`,
+    ...API_HOSTS[api].map((baseUrl) => `${baseUrl}${path}`)
+  ];
+  const controllers = urls.map(() => new AbortController());
+  const attempts = urls.map((url, index) => {
     const controller = controllers[index];
     const timeout = window.setTimeout(() => controller.abort(), 3500);
-    return fetch(`${baseUrl}${path}`, { ...options, signal: controller.signal })
+    return fetch(url, { ...options, signal: controller.signal })
       .then((response) => {
         if (!response.ok) {
           const error = new Error(`Roblox API returned ${response.status}`);
