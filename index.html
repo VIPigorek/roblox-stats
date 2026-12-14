@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#10101b">
+    <meta name="description" content="Открытая статистика профиля Roblox по нику: дата регистрации, друзья, подписчики и подписки.">
+    <title>Roblox Stats — статистика профиля</title>
+    <link rel="stylesheet" href="./styles.css">
+    <script src="./app.js" defer></script>
+  </head>
+  <body>
+    <main class="page-shell">
+      <header class="topbar">
+        <a class="brand" href="./" aria-label="Roblox Stats — главная">
+          <span class="brand-mark" aria-hidden="true">R</span>
+          <span>ROBLOX<span class="brand-light">STATS</span></span>
+        </a>
+        <span class="topbar-note"><span class="status-dot" aria-hidden="true"></span>Открытые данные Roblox</span>
+      </header>
+
+      <section class="hero" aria-labelledby="page-title">
+        <div class="eyebrow"><span class="eyebrow-line"></span>ПРОФИЛЬ ИГРОКА</div>
+        <h1 id="page-title">Всё о профиле<br><span>за пару секунд.</span></h1>
+        <p class="hero-copy">Введи Roblox-ник, чтобы посмотреть открытую статистику аккаунта.</p>
+
+        <form class="search-form" id="search-form" novalidate>
+          <label class="sr-only" for="username">Ник игрока Roblox</label>
+          <span class="search-at" aria-hidden="true">@</span>
+          <input id="username" name="username" type="text" placeholder="Например, Builderman" autocomplete="off" maxlength="20" spellcheck="false" required>
+          <button id="search-button" type="submit"><span>Найти игрока</span><span aria-hidden="true">→</span></button>
+        </form>
+        <p class="search-hint">Ищи по username, а не по отображаемому имени</p>
+        <p class="message" id="message" role="status" aria-live="polite" hidden></p>
+      </section>
+
+      <section class="result" id="result" aria-label="Статистика игрока" hidden>
+        <div class="profile-card">
+          <div class="profile-main">
+            <img class="avatar" id="avatar" alt="Аватар игрока" width="96" height="96" hidden>
+            <div class="avatar-placeholder" id="avatar-placeholder" aria-hidden="true">R</div>
+            <div class="profile-identity">
+              <span class="profile-label">ПРОФИЛЬ ROBLOX</span>
+              <h2 id="display-name"></h2>
+              <p class="username-line" id="profile-username"></p>
+            </div>
+            <a class="profile-link" id="profile-link" target="_blank" rel="noopener noreferrer">Открыть профиль <span aria-hidden="true">↗</span></a>
+          </div>
+          <p class="description" id="description"></p>
+          <div class="profile-meta">
+            <span class="meta-icon" aria-hidden="true">✳</span>
+            <span>В Roblox с <strong id="created-date"></strong></span>
+            <span class="account-id" id="account-id"></span>
+          </div>
+        </div>
+
+        <div class="stats-heading"><span>СТАТИСТИКА АККАУНТА</span><span class="stats-caption">Данные из открытого профиля</span></div>
+        <div class="stats-grid">
+          <article class="stat-card">
+            <span class="stat-icon friends-icon" aria-hidden="true">◎</span>
+            <span class="stat-label">ДРУЗЬЯ</span>
+            <strong class="stat-value" id="friends-count">—</strong>
+          </article>
+          <article class="stat-card">
+            <span class="stat-icon followers-icon" aria-hidden="true">↗</span>
+            <span class="stat-label">ПОДПИСЧИКИ</span>
+            <strong class="stat-value" id="followers-count">—</strong>
+          </article>
+          <article class="stat-card">
+            <span class="stat-icon following-icon" aria-hidden="true">↙</span>
+            <span class="stat-label">ПОДПИСКИ</span>
+            <strong class="stat-value" id="following-count">—</strong>
+          </article>
+        </div>
+        <p class="stats-note" id="stats-note" hidden></p>
+      </section>
+
+      <footer class="footer">
+        <span>Неофициальный фан-сайт. Не связан с Roblox Corporation.</span>
+        <span>Используются только публичные данные профиля.</span>
+      </footer>
+    </main>
+  </body>
+</html>
