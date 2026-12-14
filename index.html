@@ -7,10 +7,10 @@
     <meta name="description" content="Тональный генератор для поиска настройки короба и обработка MP3 в подобранной басовой полосе.">
     <title>LOW END LAB — обработка баса для авто</title>
     <link rel="icon" href="./favicon.svg" type="image/svg+xml">
-    <link rel="stylesheet" href="./styles.css?v=5">
+    <link rel="stylesheet" href="./styles.css?v=6">
     <link rel="stylesheet" href="./animations.css?v=1">
     <script src="./vendor/lame.min.js" defer></script>
-    <script src="./app.js?v=4" defer></script>
+    <script src="./app.js?v=6" defer></script>
   </head>
   <body>
     <div class="boot-screen" id="boot-screen" role="status" aria-label="Загрузка LOW END LAB" hidden>
@@ -127,6 +127,18 @@
               <label class="sr-only" for="gain-control">Усиление баса в децибелах</label>
               <input id="gain-control" class="gain-control" type="range" min="0" max="12" step="1" value="6">
               <div class="range-scale"><span>0 dB</span><span>+12 dB</span></div>
+              <div class="extra-control">
+                <div class="extra-control-heading"><label for="attenuation-control">Приглушение вне полосы</label><output id="attenuation-output" for="attenuation-control">0 dB</output></div>
+                <input id="attenuation-control" class="extra-range" type="range" min="0" max="12" step="1" value="0">
+                <div class="range-scale extra-scale"><span>0 dB</span><span>−12 dB</span></div>
+                <p class="extra-help">Плавно снижает уровни ниже и выше выбранного диапазона.</p>
+              </div>
+              <div class="extra-control sustain-control">
+                <div class="extra-control-heading"><label for="sustain-control">Затяг басового хвоста</label><output id="sustain-output" for="sustain-control">0 ms</output></div>
+                <input id="sustain-control" class="extra-range" type="range" min="0" max="500" step="25" value="0">
+                <div class="range-scale extra-scale"><span>0 ms · выкл.</span><span>500 ms</span></div>
+                <p class="extra-help">Добавляет мягкий низкочастотный хвост. По умолчанию выключен.</p>
+              </div>
             </div>
           </div>
 

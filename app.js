@@ -32,6 +32,10 @@
     bandButtons: [...document.querySelectorAll('.band-option')],
     gain: document.getElementById('gain-control'),
     gainOutput: document.getElementById('gain-output'),
+    attenuation: document.getElementById('attenuation-control'),
+    attenuationOutput: document.getElementById('attenuation-output'),
+    sustain: document.getElementById('sustain-control'),
+    sustainOutput: document.getElementById('sustain-output'),
     bitrate: document.getElementById('bitrate-select'),
     formatBadge: document.querySelector('.format-badge'),
     spectrum: document.querySelector('.hero-visual'),
@@ -119,6 +123,8 @@
     elements.dropzone.classList.toggle('is-disabled', processing);
     elements.bandButtons.forEach(button => { button.disabled = processing; });
     elements.gain.disabled = processing;
+    elements.attenuation.disabled = processing;
+    elements.sustain.disabled = processing;
     elements.bitrate.disabled = processing;
     elements.toneFrequencyRange.disabled = processing;
     elements.toneStepDown.disabled = processing;
@@ -585,12 +591,24 @@
       }
       setProgress(track, 12, 'Настраиваем эквалайзер…');
 
-      const frameCount = Math.ceil(decoded.duration * OUTPUT_RATE);
+      const sourceFrameCount = Math.ceil(decoded.duration * OUTPUT_RATE);
+      const sustainSeconds = settings.sustainMs / 1000;
+      const frameCount = sourceFrameCount + Math.ceil(sustainSeconds * OUTPUT_RATE);
       const OfflineContext = window.OfflineAudioContext || window.webkitOfflineAudioContext;
       if (!OfflineContext) throw new Error('Браузер не поддерживает локальную обработку аудио.');
       const offline = new OfflineContext(2, frameCount, OUTPUT_RATE);
       const source = offline.createBufferSource();
       source.buffer = decoded;
+
+      const lowShelf = offline.createBiquadFilter();
+      lowShelf.type = 'lowshelf';
+      lowShelf.frequency.value = Math.max(12, settings.low * 0.5);
+      lowShelf.gain.value = -settings.attenuation;
+
+      const highShelf = offline.createBiquadFilter();
+      highShelf.type = 'highshelf';
+      highShelf.frequency.value = settings.high * 2;
+      highShelf.gain.value = -settings.attenuation;
 
       const eq = offline.createBiquadFilter();
       eq.type = 'peaking';
@@ -605,7 +623,30 @@
       compressor.attack.value = 0.003;
       compressor.release.value = 0.15;
 
-      source.connect(eq).connect(compressor).connect(offline.destination);
+      source.connect(lowShelf).connect(highShelf).connect(eq).connect(compressor);
+      compressor.connect(offline.destination);
+
+      if (sustainSeconds > 0) {
+        const delayTime = 0.035;
+        const delay = offline.createDelay(0.1);
+        delay.delayTime.value = delayTime;
+        const bassHighPass = offline.createBiquadFilter();
+        bassHighPass.type = 'highpass';
+        bassHighPass.frequency.value = Math.max(15, settings.low / 2);
+        const bassLowPass = offline.createBiquadFilter();
+        bassLowPass.type = 'lowpass';
+        bassLowPass.frequency.value = Math.min(120, settings.high * 2);
+        const feedback = offline.createGain();
+        feedback.gain.value = Math.min(0.72, 10 ** (-1.8 * delayTime / sustainSeconds));
+        const wet = offline.createGain();
+        wet.gain.value = 0.2;
+
+        compressor.connect(bassHighPass).connect(delay);
+        delay.connect(bassLowPass);
+        bassLowPass.connect(feedback).connect(delay);
+        bassLowPass.connect(wet).connect(offline.destination);
+      }
+
       source.start(0);
       setProgress(track, 18, 'Обрабатываем частоты…');
       const rendered = await offline.startRendering();
@@ -651,7 +692,7 @@
       output.className = 'track-output';
       const outputLabel = document.createElement('span');
       outputLabel.className = 'track-output-label';
-      outputLabel.textContent = `ГОТОВО · ${settings.band} HZ · +${settings.gain} DB · ${settings.bitrate} KBPS`;
+      outputLabel.textContent = `ГОТОВО · ${settings.band} HZ · +${settings.gain} DB · −${settings.attenuation} DB ВНЕ · ХВОСТ ${settings.sustainMs} MS · ${settings.bitrate} KBPS`;
       const preview = document.createElement('audio');
       preview.controls = true;
       preview.preload = 'none';
@@ -687,9 +728,13 @@
     const center = (selectedBand.low + selectedBand.high) / 2;
     const settings = {
       band: getBandId(selectedBand),
+      low: selectedBand.low,
+      high: selectedBand.high,
       center,
       q: center / (selectedBand.high - selectedBand.low),
       gain: Number(elements.gain.value),
+      attenuation: Number(elements.attenuation.value),
+      sustainMs: Number(elements.sustain.value),
       bitrate: Number(elements.bitrate.value) || DEFAULT_OUTPUT_BITRATE
     };
     const pending = tracks.filter(track => track.state === 'queued' || track.state === 'error');
@@ -731,6 +776,13 @@
   });
   elements.gain.addEventListener('input', () => {
     elements.gainOutput.textContent = `+${elements.gain.value}`;
+  });
+  elements.attenuation.addEventListener('input', () => {
+    const attenuation = Number(elements.attenuation.value);
+    elements.attenuationOutput.value = `${attenuation === 0 ? '0' : `−${attenuation}`} dB`;
+  });
+  elements.sustain.addEventListener('input', () => {
+    elements.sustainOutput.value = `${elements.sustain.value} ms`;
   });
   elements.bitrate.addEventListener('change', () => {
     elements.formatBadge.textContent = `MP3 · ${elements.bitrate.value} KBPS`;
