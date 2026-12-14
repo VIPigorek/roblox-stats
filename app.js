@@ -25,21 +25,36 @@ if (pageLoader) {
 }
 
 async function fetchApi(api, path, options = {}) {
-  let lastResponse = null;
-  let lastError = null;
+  const controllers = API_HOSTS[api].map(() => new AbortController());
+  const attempts = API_HOSTS[api].map((baseUrl, index) => {
+    const controller = controllers[index];
+    const timeout = window.setTimeout(() => controller.abort(), 3500);
+    return fetch(`${baseUrl}${path}`, { ...options, signal: controller.signal })
+      .then((response) => {
+        if (!response.ok) {
+          const error = new Error(`Roblox API returned ${response.status}`);
+          error.response = response;
+          throw error;
+        }
+        return { response, controller };
+      })
+      .finally(() => window.clearTimeout(timeout));
+  });
 
-  for (const baseUrl of API_HOSTS[api]) {
-    try {
-      const response = await fetch(`${baseUrl}${path}`, options);
-      if (response.status < 500 && response.status !== 429) return response;
-      lastResponse = response;
-    } catch (error) {
-      lastError = error;
-    }
+  let winnerController = null;
+  try {
+    const winner = await Promise.any(attempts);
+    winnerController = winner.controller;
+    return winner.response;
+  } catch (error) {
+    const responseError = error.errors?.find((attemptError) => attemptError.response);
+    if (responseError) return responseError.response;
+    throw error;
+  } finally {
+    controllers.forEach((controller) => {
+      if (controller !== winnerController) controller.abort();
+    });
   }
-
-  if (lastResponse) return lastResponse;
-  throw lastError ?? new Error('Roblox API is unavailable.');
 }
 
 async function getJson(api, path) {
@@ -217,7 +232,7 @@ form.addEventListener('submit', async (event) => {
   } catch (error) {
     if (requestId !== activeSearch) return;
     searchStatus.hidden = true;
-    message.textContent = error instanceof TypeError
+    message.textContent = error instanceof TypeError || error.name === 'AggregateError'
       ? 'Не удалось подключиться к Roblox. Возможно, Roblox или прокси временно недоступны.'
       : error.message;
     message.hidden = false;
