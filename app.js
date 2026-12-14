@@ -6,16 +6,32 @@
   const OUTPUT_RATE = 44100;
   const OUTPUT_BITRATE = 320;
   const LIMITER_CEILING = 10 ** (-2 / 20);
-  const bandSettings = {
-    '35-39': { center: 37, q: 37 / 4 },
-    '31-35': { center: 33, q: 33 / 4 }
-  };
+  const processingBands = [
+    { low: 23, high: 26 },
+    { low: 26, high: 29 },
+    { low: 28, high: 31 },
+    { low: 29, high: 33 },
+    { low: 31, high: 35 },
+    { low: 33, high: 37 },
+    { low: 35, high: 39 },
+    { low: 37, high: 41 },
+    { low: 41, high: 46 }
+  ];
 
   const elements = {
     boot: document.getElementById('boot-screen'),
     bandButtons: [...document.querySelectorAll('.band-option')],
     gain: document.getElementById('gain-control'),
     gainOutput: document.getElementById('gain-output'),
+    toneFrequency: document.getElementById('tone-frequency'),
+    toneFrequencyRange: document.getElementById('tone-frequency-range'),
+    toneStepDown: document.getElementById('tone-step-down'),
+    toneStepUp: document.getElementById('tone-step-up'),
+    toneToggle: document.getElementById('tone-toggle'),
+    toneVolumeRange: document.getElementById('tone-volume-range'),
+    toneVolumeOutput: document.getElementById('tone-volume-output'),
+    toneStatus: document.getElementById('tone-status'),
+    bandRecommendation: document.getElementById('band-recommendation'),
     dropzone: document.getElementById('dropzone'),
     fileInput: document.getElementById('file-input'),
     notice: document.getElementById('notice'),
@@ -27,6 +43,7 @@
     processAll: document.getElementById('process-all')
   };
   const tracks = [];
+  const tone = { context: null, oscillator: null, gain: null };
   let processing = false;
   let noticeTimeout;
 
@@ -81,7 +98,99 @@
     elements.dropzone.classList.toggle('is-disabled', processing);
     elements.bandButtons.forEach(button => { button.disabled = processing; });
     elements.gain.disabled = processing;
+    elements.toneFrequencyRange.disabled = processing;
+    elements.toneStepDown.disabled = processing;
+    elements.toneStepUp.disabled = processing;
+    elements.toneToggle.disabled = processing;
+    elements.toneVolumeRange.disabled = processing;
     elements.trackList.querySelectorAll('.track-remove').forEach(button => { button.disabled = processing; });
+  }
+
+  function getBandId(band) {
+    return `${band.low}-${band.high}`;
+  }
+
+  function findBandForFrequency(frequency) {
+    const containingBand = processingBands.find(band => frequency >= band.low && frequency <= band.high);
+    if (containingBand) return { band: containingBand, isNearest: false };
+
+    const nearestBand = processingBands.reduce((nearest, band) => {
+      const distance = frequency < band.low ? band.low - frequency : frequency - band.high;
+      if (distance < nearest.distance) return { band, distance };
+      return nearest;
+    }, { band: processingBands[0], distance: Infinity });
+    return { band: nearestBand.band, isNearest: true };
+  }
+
+  function selectBand(band, frequency, isManual = false, isNearest = false) {
+    const bandId = getBandId(band);
+    elements.bandButtons.forEach(button => {
+      button.setAttribute('aria-pressed', String(button.dataset.band === bandId));
+    });
+    const range = `${band.low}–${band.high} Hz`;
+    elements.bandRecommendation.textContent = isManual
+      ? `Выбрано вручную: ${range}`
+      : `${frequency} Hz → автоматически выбрана полоса ${range}${isNearest ? ' (ближайшая из списка)' : ''}`;
+  }
+
+  function updateToneFrequency(value) {
+    const frequency = Math.max(20, Math.min(60, Math.round(Number(value))));
+    elements.toneFrequencyRange.value = String(frequency);
+    elements.toneFrequency.value = String(frequency);
+    if (tone.oscillator && tone.context) {
+      tone.oscillator.frequency.setTargetAtTime(frequency, tone.context.currentTime, 0.015);
+      elements.toneStatus.textContent = `Синусоидальный тон ${frequency} Hz включён. Начинай с низкой громкости.`;
+    }
+    const { band, isNearest } = findBandForFrequency(frequency);
+    selectBand(band, frequency, false, isNearest);
+  }
+
+  async function stopTone() {
+    const context = tone.context;
+    if (tone.oscillator) {
+      tone.oscillator.stop();
+      tone.oscillator.disconnect();
+    }
+    if (tone.gain) tone.gain.disconnect();
+    tone.context = null;
+    tone.oscillator = null;
+    tone.gain = null;
+    elements.toneToggle.setAttribute('aria-pressed', 'false');
+    elements.toneToggle.innerHTML = '<span aria-hidden="true">▶</span> Включить тон';
+    if (context && context.state !== 'closed') await context.close();
+    elements.toneStatus.textContent = 'Тон выключен. Начинай с низкой громкости и сравнивай отклик.';
+  }
+
+  async function toggleTone() {
+    if (tone.context) {
+      await stopTone();
+      return;
+    }
+    const AudioContextConstructor = window.AudioContext || window.webkitAudioContext;
+    if (!AudioContextConstructor) {
+      notify('Этот браузер не поддерживает генерацию звука.');
+      return;
+    }
+    try {
+      const context = new AudioContextConstructor();
+      tone.context = context;
+      await context.resume();
+      const oscillator = context.createOscillator();
+      const gain = context.createGain();
+      oscillator.type = 'sine';
+      oscillator.frequency.value = Number(elements.toneFrequencyRange.value);
+      gain.gain.value = Number(elements.toneVolumeRange.value) / 100;
+      oscillator.connect(gain).connect(context.destination);
+      oscillator.start();
+      tone.oscillator = oscillator;
+      tone.gain = gain;
+      elements.toneToggle.setAttribute('aria-pressed', 'true');
+      elements.toneToggle.innerHTML = '<span aria-hidden="true">■</span> Выключить тон';
+      elements.toneStatus.textContent = `Синусоидальный тон ${elements.toneFrequency.value} Hz включён. Начинай с низкой громкости.`;
+    } catch (error) {
+      await stopTone();
+      notify(error instanceof Error ? `Не удалось включить генератор: ${error.message}` : 'Не удалось включить генератор.');
+    }
   }
 
   function setProgress(track, value, label) {
@@ -225,7 +334,7 @@
       }
 
       if (!decoded.length || decoded.duration > MAX_DURATION_SECONDS) {
-        throw new Error('Длительность трека превышает 10 минут.');
+        throw new Error('Длительность трека превышает 5 минут.');
       }
       setProgress(track, 12, 'Настраиваем эквалайзер…');
 
@@ -320,17 +429,25 @@
     if (processing) return;
     const selectedButton = elements.bandButtons.find(button => button.getAttribute('aria-pressed') === 'true');
     const band = selectedButton && selectedButton.dataset.band;
-    if (!band || !bandSettings[band]) {
+    const selectedBand = processingBands.find(item => getBandId(item) === band);
+    if (!selectedBand) {
       notify('Выбери рабочую полосу частот.');
       return;
     }
-    const settings = { band, ...bandSettings[band], gain: Number(elements.gain.value) };
+    const center = (selectedBand.low + selectedBand.high) / 2;
+    const settings = {
+      band: getBandId(selectedBand),
+      center,
+      q: center / (selectedBand.high - selectedBand.low),
+      gain: Number(elements.gain.value)
+    };
     const pending = tracks.filter(track => track.state === 'queued' || track.state === 'error');
     if (!pending.length) return;
 
     processing = true;
     updateControls();
     try {
+      if (tone.context) await stopTone();
       for (const track of pending) await processTrack(track, settings);
     } finally {
       processing = false;
@@ -340,8 +457,26 @@
 
   elements.bandButtons.forEach(button => {
     button.addEventListener('click', () => {
-      elements.bandButtons.forEach(item => item.setAttribute('aria-pressed', String(item === button)));
+      const selectedBand = processingBands.find(item => getBandId(item) === button.dataset.band);
+      if (selectedBand) selectBand(selectedBand, Number(elements.toneFrequencyRange.value), true);
     });
+  });
+  elements.toneStepDown.addEventListener('click', () => {
+    updateToneFrequency(Number(elements.toneFrequencyRange.value) - 1);
+  });
+  elements.toneStepUp.addEventListener('click', () => {
+    updateToneFrequency(Number(elements.toneFrequencyRange.value) + 1);
+  });
+  elements.toneFrequencyRange.addEventListener('input', event => {
+    updateToneFrequency(event.target.value);
+  });
+  elements.toneToggle.addEventListener('click', toggleTone);
+  elements.toneVolumeRange.addEventListener('input', event => {
+    const volume = Number(event.target.value);
+    elements.toneVolumeOutput.value = `${volume}%`;
+    if (tone.gain && tone.context) {
+      tone.gain.gain.setTargetAtTime(volume / 100, tone.context.currentTime, 0.02);
+    }
   });
   elements.gain.addEventListener('input', () => {
     elements.gainOutput.textContent = `+${elements.gain.value}`;
@@ -368,12 +503,19 @@
   });
   elements.processAll.addEventListener('click', processAll);
   window.addEventListener('pagehide', () => {
+    if (tone.oscillator) {
+      tone.oscillator.stop();
+      tone.oscillator.disconnect();
+    }
+    if (tone.gain) tone.gain.disconnect();
+    if (tone.context && tone.context.state !== 'closed') void tone.context.close();
     tracks.forEach(track => {
       URL.revokeObjectURL(track.sourceUrl);
       if (track.outputUrl) URL.revokeObjectURL(track.outputUrl);
     });
   });
 
+  updateToneFrequency(elements.toneFrequencyRange.value);
   updateControls();
   showBootScreen();
 })();

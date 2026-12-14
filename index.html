@@ -4,13 +4,13 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="theme-color" content="#0a0d0b">
-    <meta name="description" content="Локальная обработка MP3 для автозвука: настройка баса в полосах 31–35 и 35–39 Гц.">
+    <meta name="description" content="Тональный генератор для поиска настройки короба и обработка MP3 в подобранной басовой полосе.">
     <title>LOW END LAB — обработка баса для авто</title>
     <link rel="icon" href="./favicon.svg" type="image/svg+xml">
-    <link rel="stylesheet" href="./styles.css?v=2">
+    <link rel="stylesheet" href="./styles.css?v=3">
     <link rel="stylesheet" href="./animations.css?v=1">
     <script src="./vendor/lame.min.js" defer></script>
-    <script src="./app.js?v=1" defer></script>
+    <script src="./app.js?v=2" defer></script>
   </head>
   <body>
     <div class="boot-screen" id="boot-screen" role="status" aria-label="Загрузка LOW END LAB" hidden>
@@ -37,7 +37,7 @@
             <p class="hero-copy">Подготовь MP3 для сабвуфера: выбери рабочую полосу, настрой усиление и скачай готовый трек.</p>
             <div class="hero-chips">
               <span><b>01</b> MP3 → MP3</span>
-              <span><b>02</b> EQ 31–39 Hz</span>
+              <span><b>02</b> EQ 23–46 Hz</span>
               <span><b>03</b> до 320 kbps</span>
             </div>
           </div>
@@ -60,13 +60,47 @@
             <span class="format-badge">MP3 · 320 KBPS</span>
           </div>
 
+          <section class="tone-generator" aria-labelledby="tone-title">
+            <div class="setting-heading">
+              <span class="setting-index">T</span>
+              <div>
+                <h3 id="tone-title">Тональный генератор</h3>
+                <p>Меняй частоту по 1 Гц и слушай отклик сабвуфера и порта.</p>
+              </div>
+            </div>
+            <div class="tone-control-row">
+              <button class="tone-step" id="tone-step-down" type="button" aria-label="Уменьшить частоту на 1 герц">−1</button>
+              <div class="tone-readout"><output id="tone-frequency" for="tone-frequency-range">34</output><span>Hz</span></div>
+              <button class="tone-step" id="tone-step-up" type="button" aria-label="Увеличить частоту на 1 герц">+1</button>
+              <button class="tone-toggle" id="tone-toggle" type="button" aria-pressed="false"><span aria-hidden="true">▶</span> Включить тон</button>
+            </div>
+            <label class="sr-only" for="tone-frequency-range">Частота генератора, от 20 до 60 герц</label>
+            <input id="tone-frequency-range" class="tone-frequency-range" type="range" min="20" max="60" step="1" value="34">
+            <div class="range-scale tone-range-scale"><span>20 Hz</span><span>60 Hz</span></div>
+            <div class="tone-bottom">
+              <div class="tone-volume">
+                <label for="tone-volume-range">Громкость тона <output id="tone-volume-output" for="tone-volume-range">5%</output></label>
+                <input id="tone-volume-range" type="range" min="1" max="20" step="1" value="5">
+              </div>
+              <p class="tone-safety" id="tone-status" role="status" aria-live="polite">Начинай с небольшой громкости. Генератор не измеряет короб — оцени отклик на слух.</p>
+            </div>
+          </section>
+
           <div class="settings-grid">
             <div class="setting-card range-setting">
-              <div class="setting-heading"><span class="setting-index">A</span><div><h3>Целевая полоса</h3><p>Частоты, которые выделяем под сабвуфер</p></div></div>
+              <div class="setting-heading"><span class="setting-index">A</span><div><h3>Полоса обработки</h3><p>Подбирается по частоте настройки короба</p></div></div>
               <div class="band-options" role="group" aria-label="Выбрать диапазон частот">
-                <button class="band-option" type="button" data-band="35-39" aria-pressed="true"><span>35–39 <small>Hz</small></span><small class="band-note">центр 37 Hz</small></button>
-                <button class="band-option" type="button" data-band="31-35" aria-pressed="false"><span>31–35 <small>Hz</small></span><small class="band-note">центр 33 Hz</small></button>
+                <button class="band-option" type="button" data-band="23-26" aria-pressed="false"><span>23–26 <small>Hz</small></span><small class="band-note">центр 24.5 Hz</small></button>
+                <button class="band-option" type="button" data-band="26-29" aria-pressed="false"><span>26–29 <small>Hz</small></span><small class="band-note">центр 27.5 Hz</small></button>
+                <button class="band-option" type="button" data-band="28-31" aria-pressed="false"><span>28–31 <small>Hz</small></span><small class="band-note">центр 29.5 Hz</small></button>
+                <button class="band-option" type="button" data-band="29-33" aria-pressed="false"><span>29–33 <small>Hz</small></span><small class="band-note">центр 31 Hz</small></button>
+                <button class="band-option" type="button" data-band="31-35" aria-pressed="true"><span>31–35 <small>Hz</small></span><small class="band-note">центр 33 Hz</small></button>
+                <button class="band-option" type="button" data-band="33-37" aria-pressed="false"><span>33–37 <small>Hz</small></span><small class="band-note">центр 35 Hz</small></button>
+                <button class="band-option" type="button" data-band="35-39" aria-pressed="false"><span>35–39 <small>Hz</small></span><small class="band-note">центр 37 Hz</small></button>
+                <button class="band-option" type="button" data-band="37-41" aria-pressed="false"><span>37–41 <small>Hz</small></span><small class="band-note">центр 39 Hz</small></button>
+                <button class="band-option" type="button" data-band="41-46" aria-pressed="false"><span>41–46 <small>Hz</small></span><small class="band-note">центр 43.5 Hz</small></button>
               </div>
+              <p class="band-recommendation" id="band-recommendation" aria-live="polite">34 Hz → автоматически выбрана полоса 31–35 Hz</p>
             </div>
 
             <div class="setting-card gain-setting">
