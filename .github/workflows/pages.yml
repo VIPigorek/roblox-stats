@@ -27,10 +27,15 @@ jobs:
         uses: actions/configure-pages@v5
         with:
           enablement: true
+      - name: Prepare site files
+        run: |
+          mkdir -p _site/vendor
+          cp index.html styles.css animations.css app.js favicon.svg _site/
+          cp vendor/lame.min.js vendor/lamejs-LICENSE.txt _site/vendor/
       - name: Upload site
         uses: actions/upload-pages-artifact@v3
         with:
-          path: .
+          path: _site
       - name: Deploy
         id: deployment
         uses: actions/deploy-pages@v4

@@ -3,101 +3,110 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="theme-color" content="#10101b">
-    <meta name="description" content="Открытая статистика профиля Roblox по нику: дата регистрации, друзья, подписчики и подписки.">
-    <title>Roblox Stats — статистика профиля</title>
-    <link rel="stylesheet" href="./styles.css">
+    <meta name="theme-color" content="#0a0d0b">
+    <meta name="description" content="Локальная обработка MP3 для автозвука: настройка баса в полосах 31–35 и 35–39 Гц.">
+    <title>LOW END LAB — обработка баса для авто</title>
+    <link rel="icon" href="./favicon.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="./styles.css?v=2">
     <link rel="stylesheet" href="./animations.css?v=1">
-    <script src="./app.js?v=6" defer></script>
+    <script src="./vendor/lame.min.js" defer></script>
+    <script src="./app.js?v=1" defer></script>
   </head>
   <body>
-    <div class="site-loader" id="site-loader" role="status" aria-label="Загрузка сайта" hidden>
-      <div class="loader-orbit" aria-hidden="true">
-        <span class="orbit-ring orbit-ring-one"></span>
-        <span class="orbit-ring orbit-ring-two"></span>
-        <span class="orbit-spark orbit-spark-one"></span>
-        <span class="orbit-spark orbit-spark-two"></span>
-        <span class="loader-core">R</span>
-      </div>
-      <div class="loader-wordmark">ROBLOX<span>STATS</span></div>
-      <div class="loader-track" aria-hidden="true"><span></span></div>
-      <p>Подготавливаем профиль игрока</p>
+    <div class="boot-screen" id="boot-screen" role="status" aria-label="Загрузка LOW END LAB" hidden>
+      <div class="boot-mark" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div>
+      <p class="boot-name">LOW END <b>LAB</b></p>
+      <p class="boot-caption">Готовим студию автозвука</p>
+      <div class="boot-progress" aria-hidden="true"><span></span></div>
     </div>
 
-    <main class="page-shell">
+    <div class="app-shell">
       <header class="topbar">
-        <a class="brand" href="./" aria-label="Roblox Stats — главная">
-          <span class="brand-mark" aria-hidden="true">R</span>
-          <span>ROBLOX<span class="brand-light">STATS</span></span>
+        <a class="brand" href="./" aria-label="LOW END LAB — главная">
+          <span class="brand-icon" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+          <span class="brand-wordmark">LOW END <b>LAB</b></span>
         </a>
-        <span class="topbar-note"><span class="status-dot" aria-hidden="true"></span>Открытые данные Roblox</span>
+        <div class="privacy-pill"><span class="live-dot" aria-hidden="true"></span>Обработка на устройстве</div>
       </header>
 
-      <section class="hero" aria-labelledby="page-title">
-        <div class="eyebrow"><span class="eyebrow-line"></span>ПРОФИЛЬ ИГРОКА</div>
-        <h1 id="page-title">Всё о профиле<br><span>за пару секунд.</span></h1>
-        <p class="hero-copy">Введи Roblox-ник, чтобы посмотреть открытую статистику аккаунта.</p>
-
-        <form class="search-form" id="search-form" novalidate>
-          <label class="sr-only" for="username">Ник игрока Roblox</label>
-          <span class="search-at" aria-hidden="true">@</span>
-          <input id="username" name="username" type="text" placeholder="Например, Builderman" autocomplete="off" maxlength="20" spellcheck="false" required>
-          <button id="search-button" type="submit"><span>Найти игрока</span><span aria-hidden="true">→</span></button>
-        </form>
-        <p class="search-hint">Ищи по username, а не по отображаемому имени</p>
-        <div class="search-status" id="search-status" role="status" aria-live="polite" hidden>
-          <span class="status-spinner" aria-hidden="true"></span>
-          <span class="status-check" aria-hidden="true">✓</span>
-          <span id="search-status-text"></span>
-        </div>
-        <p class="message" id="message" role="status" aria-live="polite" hidden></p>
-      </section>
-
-      <section class="result" id="result" aria-label="Статистика игрока" aria-busy="false" hidden>
-        <div class="profile-card">
-          <div class="profile-main">
-            <img class="avatar" id="avatar" alt="Аватар игрока" width="96" height="96" hidden>
-            <div class="avatar-placeholder" id="avatar-placeholder" aria-hidden="true">R</div>
-            <div class="profile-identity">
-              <span class="profile-label">ПРОФИЛЬ ROBLOX</span>
-              <h2 id="display-name"></h2>
-              <p class="username-line" id="profile-username"></p>
+      <main>
+        <section class="hero">
+          <div class="hero-copy-block">
+            <p class="eyebrow"><span class="eyebrow-line"></span>CAR AUDIO · BASS PROCESSOR</p>
+            <h1>Почувствуй<br><span>низкие частоты.</span></h1>
+            <p class="hero-copy">Подготовь MP3 для сабвуфера: выбери рабочую полосу, настрой усиление и скачай готовый трек.</p>
+            <div class="hero-chips">
+              <span><b>01</b> MP3 → MP3</span>
+              <span><b>02</b> EQ 31–39 Hz</span>
+              <span><b>03</b> до 320 kbps</span>
             </div>
-            <a class="profile-link" id="profile-link" target="_blank" rel="noopener noreferrer">Открыть профиль <span aria-hidden="true">↗</span></a>
           </div>
-          <p class="description" id="description"></p>
-          <div class="profile-meta">
-            <span class="meta-icon" aria-hidden="true">✳</span>
-            <span>В Roblox с <strong id="created-date"></strong></span>
-            <span class="account-id" id="account-id"></span>
+          <div class="hero-visual" aria-hidden="true">
+            <div class="visual-grid"></div>
+            <div class="visual-rings"><span></span><span></span><span></span></div>
+            <div class="woofer"><div class="woofer-inner"><div class="woofer-core"></div></div></div>
+            <div class="visual-frequency">37<span>Hz</span></div>
+            <div class="visual-wave"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+            <div class="visual-caption">LOW FREQUENCY / ACTIVE</div>
           </div>
-        </div>
+        </section>
 
-        <div class="stats-heading"><span>СТАТИСТИКА АККАУНТА</span><span class="stats-caption">Данные из открытого профиля</span></div>
-        <div class="stats-grid">
-          <article class="stat-card">
-            <span class="stat-icon friends-icon" aria-hidden="true">◎</span>
-            <span class="stat-label">ДРУЗЬЯ</span>
-            <strong class="stat-value" id="friends-count">—</strong>
-          </article>
-          <article class="stat-card">
-            <span class="stat-icon followers-icon" aria-hidden="true">↗</span>
-            <span class="stat-label">ПОДПИСЧИКИ</span>
-            <strong class="stat-value" id="followers-count">—</strong>
-          </article>
-          <article class="stat-card">
-            <span class="stat-icon following-icon" aria-hidden="true">↙</span>
-            <span class="stat-label">ПОДПИСКИ</span>
-            <strong class="stat-value" id="following-count">—</strong>
-          </article>
-        </div>
-        <p class="stats-note" id="stats-note" hidden></p>
-      </section>
+        <section class="processor" aria-labelledby="processor-title">
+          <div class="section-heading">
+            <div>
+              <p class="section-kicker">ТВОЯ ЗВУКОВАЯ ЦЕПЬ <span>— 01</span></p>
+              <h2 id="processor-title">Обработчик треков</h2>
+            </div>
+            <span class="format-badge">MP3 · 320 KBPS</span>
+          </div>
 
-      <footer class="footer">
-        <span>Неофициальный фан-сайт. Не связан с Roblox Corporation.</span>
-        <span>Используются только публичные данные профиля.</span>
+          <div class="settings-grid">
+            <div class="setting-card range-setting">
+              <div class="setting-heading"><span class="setting-index">A</span><div><h3>Целевая полоса</h3><p>Частоты, которые выделяем под сабвуфер</p></div></div>
+              <div class="band-options" role="group" aria-label="Выбрать диапазон частот">
+                <button class="band-option" type="button" data-band="35-39" aria-pressed="true"><span>35–39 <small>Hz</small></span><small class="band-note">центр 37 Hz</small></button>
+                <button class="band-option" type="button" data-band="31-35" aria-pressed="false"><span>31–35 <small>Hz</small></span><small class="band-note">центр 33 Hz</small></button>
+              </div>
+            </div>
+
+            <div class="setting-card gain-setting">
+              <div class="setting-heading"><span class="setting-index">B</span><div><h3>Усиление баса</h3><p>Уровень подъёма выбранной полосы</p></div></div>
+              <div class="gain-value"><strong id="gain-output">+6</strong><span>dB</span><span class="gain-reference">по примеру</span></div>
+              <label class="sr-only" for="gain-control">Усиление баса в децибелах</label>
+              <input id="gain-control" class="gain-control" type="range" min="0" max="12" step="1" value="6">
+              <div class="range-scale"><span>0 dB</span><span>+12 dB</span></div>
+            </div>
+          </div>
+
+          <label class="dropzone" id="dropzone" for="file-input">
+            <input id="file-input" class="sr-only" type="file" accept=".mp3,audio/mpeg" multiple>
+            <span class="upload-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5M4.5 15.5v3A1.5 1.5 0 0 0 6 20h12a1.5 1.5 0 0 0 1.5-1.5v-3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+            <span class="drop-title">Перетащи MP3 сюда</span>
+            <span class="drop-subtitle">или <b>выбери файлы</b> на устройстве · до 15 МБ и 5 минут</span>
+            <span class="drop-footnote">Треки не загружаются на сервер — обработка происходит в браузере</span>
+          </label>
+          <p class="notice" id="notice" role="status" aria-live="polite" hidden></p>
+
+          <div class="queue" id="queue" hidden>
+            <div class="queue-heading">
+              <div><p class="section-kicker">ОЧЕРЕДЬ ОБРАБОТКИ</p><h3><span id="track-count">0</span> <span id="track-word">треков</span></h3></div>
+              <button class="text-button" id="clear-all" type="button">Очистить список</button>
+            </div>
+            <div class="track-list" id="track-list"></div>
+          </div>
+
+          <div class="process-footer">
+            <p class="safety-note"><span aria-hidden="true">◈</span> Лимитер защищает от цифрового клиппинга</p>
+            <button class="process-button" id="process-all" type="button" disabled><span class="process-button-icon" aria-hidden="true">▶</span><span>Обработать MP3</span><span class="button-arrow" aria-hidden="true">↗</span></button>
+          </div>
+        </section>
+      </main>
+
+      <footer class="site-footer">
+        <span>LOW END LAB <i>·</i> для аккуратной настройки автозвука</span>
+        <span>Используй только аудио, на обработку которого у тебя есть права.</span>
+        <span class="encoder-credit">MP3 encoder: <a href="https://github.com/zhuker/lamejs" target="_blank" rel="noopener noreferrer">lamejs 1.2.1</a> · LGPL-3.0</span>
       </footer>
-    </main>
+    </div>
   </body>
 </html>

@@ -1,255 +1,379 @@
-const API_OFFICIAL_HOSTS = {
-  users: 'https://users.roblox.com/v1',
-  friends: 'https://friends.roblox.com/v1',
-  thumbnails: 'https://thumbnails.roblox.com/v1'
-};
-const API_HOSTS = {
-  users: ['https://users.roproxy.com/v1', 'https://users.roblox.com/v1'],
-  friends: ['https://friends.roproxy.com/v1', 'https://friends.roblox.com/v1'],
-  thumbnails: ['https://thumbnails.roproxy.com/v1', 'https://thumbnails.roblox.com/v1']
-};
+(() => {
+  'use strict';
 
-const form = document.querySelector('#search-form');
-const input = document.querySelector('#username');
-const button = document.querySelector('#search-button');
-const message = document.querySelector('#message');
-const result = document.querySelector('#result');
-const statsNote = document.querySelector('#stats-note');
-const searchStatus = document.querySelector('#search-status');
-const searchStatusText = document.querySelector('#search-status-text');
-const pageLoader = document.querySelector('#site-loader');
-let activeSearch = 0;
+  const MAX_FILE_BYTES = 15 * 1024 * 1024;
+  const MAX_DURATION_SECONDS = 5 * 60;
+  const OUTPUT_RATE = 44100;
+  const OUTPUT_BITRATE = 320;
+  const LIMITER_CEILING = 10 ** (-2 / 20);
+  const bandSettings = {
+    '35-39': { center: 37, q: 37 / 4 },
+    '31-35': { center: 33, q: 33 / 4 }
+  };
 
-if (pageLoader) {
-  pageLoader.hidden = false;
-  requestAnimationFrame(() => pageLoader.classList.add('is-visible'));
-  window.setTimeout(() => {
-    pageLoader.classList.add('is-leaving');
-    window.setTimeout(() => { pageLoader.hidden = true; }, 500);
-  }, 900);
-}
+  const elements = {
+    boot: document.getElementById('boot-screen'),
+    bandButtons: [...document.querySelectorAll('.band-option')],
+    gain: document.getElementById('gain-control'),
+    gainOutput: document.getElementById('gain-output'),
+    dropzone: document.getElementById('dropzone'),
+    fileInput: document.getElementById('file-input'),
+    notice: document.getElementById('notice'),
+    queue: document.getElementById('queue'),
+    trackList: document.getElementById('track-list'),
+    trackCount: document.getElementById('track-count'),
+    trackWord: document.getElementById('track-word'),
+    clearAll: document.getElementById('clear-all'),
+    processAll: document.getElementById('process-all')
+  };
+  const tracks = [];
+  let processing = false;
+  let noticeTimeout;
 
-async function fetchApi(api, path, options = {}) {
-  const officialUrl = `${API_OFFICIAL_HOSTS[api]}${path}`;
-  const urls = [
-    `https://api.allorigins.win/raw?url=${encodeURIComponent(officialUrl)}`,
-    ...API_HOSTS[api].map((baseUrl) => `${baseUrl}${path}`)
-  ];
-  const controllers = urls.map(() => new AbortController());
-  const attempts = urls.map((url, index) => {
-    const controller = controllers[index];
-    const timeout = window.setTimeout(() => controller.abort(), 3500);
-    return fetch(url, { ...options, signal: controller.signal })
-      .then((response) => {
-        if (!response.ok) {
-          const error = new Error(`Roblox API returned ${response.status}`);
-          error.response = response;
-          throw error;
-        }
-        return { response, controller };
-      })
-      .finally(() => window.clearTimeout(timeout));
-  });
+  function showBootScreen() {
+    if (!elements.boot || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    elements.boot.hidden = false;
+    window.setTimeout(() => {
+      elements.boot.classList.add('is-leaving');
+      window.setTimeout(() => {
+        elements.boot.hidden = true;
+        elements.boot.classList.remove('is-leaving');
+      }, 600);
+    }, 850);
+  }
 
-  let winnerController = null;
-  try {
-    const winner = await Promise.any(attempts);
-    winnerController = winner.controller;
-    return winner.response;
-  } catch (error) {
-    const responseError = error.errors?.find((attemptError) => attemptError.response);
-    if (responseError) return responseError.response;
-    throw error;
-  } finally {
-    controllers.forEach((controller) => {
-      if (controller !== winnerController) controller.abort();
+  function notify(message) {
+    elements.notice.textContent = message;
+    elements.notice.hidden = false;
+    window.clearTimeout(noticeTimeout);
+    noticeTimeout = window.setTimeout(() => {
+      elements.notice.hidden = true;
+    }, 6500);
+  }
+
+  function formatBytes(bytes) {
+    return bytes < 1024 * 1024
+      ? `${(bytes / 1024).toFixed(0)} KB`
+      : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+  }
+
+  function pluralizeTracks(count) {
+    const lastTwo = count % 100;
+    const last = count % 10;
+    if (lastTwo >= 11 && lastTwo <= 14) return 'треков';
+    if (last === 1) return 'трек';
+    if (last >= 2 && last <= 4) return 'трека';
+    return 'треков';
+  }
+
+  function updateControls() {
+    const pending = tracks.some(track => track.state === 'queued' || track.state === 'error');
+    const hasTracks = tracks.length > 0;
+    elements.queue.hidden = !hasTracks;
+    elements.trackCount.textContent = String(tracks.length);
+    elements.trackWord.textContent = pluralizeTracks(tracks.length);
+    elements.processAll.disabled = processing || !pending;
+    elements.processAll.querySelector('span:nth-child(2)').textContent = processing
+      ? 'Идёт обработка…'
+      : pending ? 'Обработать MP3' : 'Всё готово';
+    elements.clearAll.disabled = processing;
+    elements.fileInput.disabled = processing;
+    elements.dropzone.classList.toggle('is-disabled', processing);
+    elements.bandButtons.forEach(button => { button.disabled = processing; });
+    elements.gain.disabled = processing;
+    elements.trackList.querySelectorAll('.track-remove').forEach(button => { button.disabled = processing; });
+  }
+
+  function setProgress(track, value, label) {
+    track.progress = Math.max(0, Math.min(100, value));
+    track.progressFill.style.width = `${track.progress}%`;
+    track.progressValue.textContent = `${Math.round(track.progress)}%`;
+    track.progressLabel.textContent = label;
+  }
+
+  function setTrackState(track, state) {
+    track.state = state;
+    track.card.dataset.state = state;
+  }
+
+  function createTrack(file) {
+    const id = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const card = document.createElement('article');
+    card.className = 'track-card';
+    card.dataset.state = 'queued';
+
+    const head = document.createElement('div');
+    head.className = 'track-head';
+    const number = document.createElement('span');
+    number.className = 'track-number';
+    number.textContent = String(tracks.length + 1).padStart(2, '0');
+    const identity = document.createElement('div');
+    identity.className = 'track-identity';
+    const name = document.createElement('span');
+    name.className = 'track-name';
+    name.textContent = file.name;
+    const meta = document.createElement('span');
+    meta.className = 'track-meta';
+    meta.textContent = `${formatBytes(file.size)} · MP3 · готов к обработке`;
+    identity.append(name, meta);
+
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'track-remove';
+    remove.textContent = '×';
+    remove.setAttribute('aria-label', `Удалить ${file.name}`);
+    remove.addEventListener('click', () => removeTrack(id));
+    head.append(number, identity, remove);
+
+    const sourceRow = document.createElement('div');
+    sourceRow.className = 'track-source';
+    const sourceAudio = document.createElement('audio');
+    sourceAudio.controls = true;
+    sourceAudio.preload = 'metadata';
+    sourceAudio.src = URL.createObjectURL(file);
+    sourceRow.append(sourceAudio);
+
+    const progress = document.createElement('div');
+    progress.className = 'track-progress';
+    const progressHead = document.createElement('div');
+    progressHead.className = 'track-progress-head';
+    const progressLabel = document.createElement('span');
+    progressLabel.textContent = 'Готов к обработке';
+    const progressValue = document.createElement('span');
+    progressValue.className = 'track-progress-value';
+    progressValue.textContent = '0%';
+    progressHead.append(progressLabel, progressValue);
+    const progressTrack = document.createElement('div');
+    progressTrack.className = 'track-progress-track';
+    const progressFill = document.createElement('span');
+    progressFill.className = 'track-progress-fill';
+    progressTrack.append(progressFill);
+    progress.append(progressHead, progressTrack);
+
+    card.append(head, sourceRow, progress);
+    elements.trackList.append(card);
+
+    const track = {
+      id, file, card, meta, sourceAudio, sourceUrl: sourceAudio.src,
+      progressFill, progressLabel, progressValue, outputUrl: null, state: 'queued'
+    };
+    tracks.push(track);
+    updateControls();
+  }
+
+  function removeTrack(id) {
+    if (processing) return;
+    const index = tracks.findIndex(track => track.id === id);
+    if (index < 0) return;
+    const [track] = tracks.splice(index, 1);
+    URL.revokeObjectURL(track.sourceUrl);
+    if (track.outputUrl) URL.revokeObjectURL(track.outputUrl);
+    track.card.remove();
+    tracks.forEach((item, position) => {
+      item.card.querySelector('.track-number').textContent = String(position + 1).padStart(2, '0');
     });
+    updateControls();
   }
-}
 
-async function getJson(api, path) {
-  const response = await fetchApi(api, path, { headers: { Accept: 'application/json' } });
-  if (!response.ok) {
-    if (response.status === 404) throw new Error('Профиль не найден. Проверь ник и попробуй ещё раз.');
-    if (response.status === 429) throw new Error('Roblox временно ограничил запросы. Подожди немного и попробуй снова.');
-    throw new Error(`Roblox вернул ошибку (${response.status}). Попробуй позже.`);
+  function addFiles(fileList) {
+    if (processing) return;
+    const files = [...fileList];
+    if (!files.length) return;
+
+    let added = 0;
+    const errors = [];
+    for (const file of files) {
+      if (!/\.mp3$/i.test(file.name)) {
+        errors.push(`${file.name}: выбери файл MP3.`);
+        continue;
+      }
+      if (file.size === 0) {
+        errors.push(`${file.name}: файл пустой.`);
+        continue;
+      }
+      if (file.size > MAX_FILE_BYTES) {
+        errors.push(`${file.name}: размер превышает 15 МБ.`);
+        continue;
+      }
+      createTrack(file);
+      added += 1;
+    }
+
+    if (errors.length) {
+      const firstErrors = errors.slice(0, 3).join(' ');
+      notify(`${added ? `Добавлено: ${added}. ` : ''}${firstErrors}${errors.length > 3 ? ` Ещё файлов с ошибками: ${errors.length - 3}.` : ''}`);
+    } else if (added) {
+      elements.notice.hidden = true;
+    }
   }
-  return response.json();
-}
 
-async function findUser(username) {
-  const searchResults = await getJson(
-    'users',
-    `/users/search?keyword=${encodeURIComponent(username)}&limit=10`
-  );
-  const user = searchResults.data?.find(
-    (candidate) => candidate.name?.toLowerCase() === username.toLowerCase()
-  );
-  if (!user) throw new Error('Игрок с таким ником не найден. Проверь написание и попробуй снова.');
-  return user;
-}
+  function toInt16(sample) {
+    const clamped = Math.max(-1, Math.min(1, sample));
+    return clamped < 0 ? Math.round(clamped * 32768) : Math.round(clamped * 32767);
+  }
 
-function setProgress(requestId, text, state = 'loading') {
-  if (requestId !== activeSearch) return;
-  searchStatus.dataset.state = state;
-  searchStatusText.textContent = text;
-  searchStatus.hidden = false;
-}
+  async function processTrack(track, settings) {
+    setTrackState(track, 'processing');
+    setProgress(track, 2, 'Декодируем MP3…');
+    try {
+      const audioContext = new (window.AudioContext || window.webkitAudioContext)();
+      let decoded;
+      try {
+        decoded = await audioContext.decodeAudioData(await track.file.arrayBuffer());
+      } finally {
+        await audioContext.close();
+      }
 
-function setCountLoading(id) {
-  const value = document.querySelector(`#${id}`);
-  value.textContent = '';
-  value.classList.add('is-skeleton');
-  value.closest('.stat-card').classList.add('is-loading');
-}
+      if (!decoded.length || decoded.duration > MAX_DURATION_SECONDS) {
+        throw new Error('Длительность трека превышает 10 минут.');
+      }
+      setProgress(track, 12, 'Настраиваем эквалайзер…');
 
-function setCount(id, count) {
-  const value = document.querySelector(`#${id}`);
-  value.textContent = count ?? 'Недоступно';
-  value.classList.remove('is-skeleton');
-  value.classList.toggle('unavailable', count === null);
-  value.closest('.stat-card').classList.remove('is-loading');
-  value.classList.remove('value-pop');
-  void value.offsetWidth;
-  value.classList.add('value-pop');
-}
+      const frameCount = Math.ceil(decoded.duration * OUTPUT_RATE);
+      const OfflineContext = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+      if (!OfflineContext) throw new Error('Браузер не поддерживает локальную обработку аудио.');
+      const offline = new OfflineContext(2, frameCount, OUTPUT_RATE);
+      const source = offline.createBufferSource();
+      source.buffer = decoded;
 
-function formatCount(data) {
-  return typeof data.count === 'number' ? new Intl.NumberFormat('ru-RU').format(data.count) : null;
-}
+      const eq = offline.createBiquadFilter();
+      eq.type = 'peaking';
+      eq.frequency.value = settings.center;
+      eq.Q.value = settings.q;
+      eq.gain.value = settings.gain;
 
-function showProfileShell(user, requestId) {
-  document.querySelector('#display-name').textContent = user.displayName || user.name;
-  document.querySelector('#profile-username').textContent = `@${user.name}`;
-  document.querySelector('#description').textContent = 'Загружаю описание профиля…';
-  document.querySelector('#description').classList.add('copy-loading');
-  document.querySelector('#created-date').textContent = 'Загружаю…';
-  document.querySelector('#created-date').classList.add('copy-loading');
-  document.querySelector('#account-id').textContent = `ID ${user.id}`;
+      const compressor = offline.createDynamicsCompressor();
+      compressor.threshold.value = -3;
+      compressor.knee.value = 0;
+      compressor.ratio.value = 12;
+      compressor.attack.value = 0.003;
+      compressor.release.value = 0.15;
 
-  const profileLink = document.querySelector('#profile-link');
-  profileLink.href = `https://www.roblox.com/users/${encodeURIComponent(user.id)}/profile`;
+      source.connect(eq).connect(compressor).connect(offline.destination);
+      source.start(0);
+      setProgress(track, 18, 'Обрабатываем частоты…');
+      const rendered = await offline.startRendering();
+      setProgress(track, 70, 'Кодируем MP3 320 kbps…');
 
-  const avatar = document.querySelector('#avatar');
-  avatar.hidden = true;
-  avatar.removeAttribute('src');
-  document.querySelector('#avatar-placeholder').hidden = false;
-  for (const id of ['friends-count', 'followers-count', 'following-count']) setCountLoading(id);
+      const encoderConstructor = window.lamejs && window.lamejs.Mp3Encoder;
+      if (typeof encoderConstructor !== 'function') {
+        throw new Error('Не удалось загрузить MP3-кодировщик. Обнови страницу и попробуй снова.');
+      }
+      const encoder = new encoderConstructor(2, OUTPUT_RATE, OUTPUT_BITRATE);
+      const left = rendered.getChannelData(0);
+      const right = rendered.getChannelData(1);
+      let peak = 0;
+      for (let i = 0; i < frameCount; i += 1) {
+        peak = Math.max(peak, Math.abs(left[i]), Math.abs(right[i]));
+      }
+      const limiterGain = peak > LIMITER_CEILING ? LIMITER_CEILING / peak : 1;
+      const chunks = [];
+      const blockSize = 1152;
+      for (let offset = 0; offset < frameCount; offset += blockSize) {
+        const end = Math.min(offset + blockSize, frameCount);
+        const leftBlock = new Int16Array(end - offset);
+        const rightBlock = new Int16Array(end - offset);
+        for (let i = offset; i < end; i += 1) {
+          leftBlock[i - offset] = toInt16(left[i] * limiterGain);
+          rightBlock[i - offset] = toInt16(right[i] * limiterGain);
+        }
+        const encoded = encoder.encodeBuffer(leftBlock, rightBlock);
+        if (encoded.length) chunks.push(new Uint8Array(encoded));
+        if (offset % (blockSize * 40) === 0) {
+          setProgress(track, 70 + (offset / frameCount) * 28, 'Кодируем MP3 320 kbps…');
+          await new Promise(resolve => window.setTimeout(resolve, 0));
+        }
+      }
+      const finalChunk = encoder.flush();
+      if (finalChunk.length) chunks.push(new Uint8Array(finalChunk));
 
-  statsNote.hidden = true;
-  result.setAttribute('aria-busy', 'true');
-  result.hidden = false;
-  setProgress(requestId, 'Нашёл аккаунт — загружаю профиль и счётчики…');
-}
+      const outputBlob = new Blob(chunks, { type: 'audio/mpeg' });
+      if (!outputBlob.size) throw new Error('Не удалось создать MP3-файл.');
+      track.outputUrl = URL.createObjectURL(outputBlob);
+      const output = document.createElement('div');
+      output.className = 'track-output';
+      const outputLabel = document.createElement('span');
+      outputLabel.className = 'track-output-label';
+      outputLabel.textContent = `ГОТОВО · ${settings.band} HZ · +${settings.gain} DB`;
+      const preview = document.createElement('audio');
+      preview.controls = true;
+      preview.preload = 'none';
+      preview.src = track.outputUrl;
+      const download = document.createElement('a');
+      download.className = 'download-link';
+      download.href = track.outputUrl;
+      const baseName = track.file.name.replace(/\.mp3$/i, '');
+      download.download = `${baseName} - LOW END LAB.mp3`;
+      download.textContent = '↓ Скачать';
+      output.append(outputLabel, preview, download);
+      track.card.append(output);
+      track.meta.textContent = `${formatBytes(track.file.size)} → ${formatBytes(outputBlob.size)} · MP3 · 320 kbps`;
+      setTrackState(track, 'done');
+      setProgress(track, 100, 'Готово — можно прослушать или скачать');
+    } catch (error) {
+      setTrackState(track, 'error');
+      setProgress(track, track.progress, error instanceof Error ? error.message : 'Не удалось обработать файл.');
+    }
+  }
 
-function showAvatar(avatarResult) {
-  const avatar = document.querySelector('#avatar');
-  const placeholder = document.querySelector('#avatar-placeholder');
-  const avatarUrl = avatarResult.data?.[0]?.imageUrl;
-  if (!avatarUrl) return;
-  avatar.onload = () => { avatar.hidden = false; placeholder.hidden = true; };
-  avatar.onerror = () => { avatar.hidden = true; placeholder.hidden = false; };
-  avatar.src = avatarUrl;
-}
-
-async function loadProfileData(user, requestId) {
-  let pending = 5;
-  let unavailable = 0;
-
-  function finishTask(label, failed = false) {
-    if (requestId !== activeSearch) return;
-    pending -= 1;
-    if (failed) unavailable += 1;
-    if (pending > 0) {
-      setProgress(requestId, `${label} готово · загружаю ещё ${pending} ${pending === 1 ? 'показатель' : 'показателя'}…`);
+  async function processAll() {
+    if (processing) return;
+    const selectedButton = elements.bandButtons.find(button => button.getAttribute('aria-pressed') === 'true');
+    const band = selectedButton && selectedButton.dataset.band;
+    if (!band || !bandSettings[band]) {
+      notify('Выбери рабочую полосу частот.');
       return;
     }
+    const settings = { band, ...bandSettings[band], gain: Number(elements.gain.value) };
+    const pending = tracks.filter(track => track.state === 'queued' || track.state === 'error');
+    if (!pending.length) return;
 
-    result.setAttribute('aria-busy', 'false');
-    statsNote.hidden = unavailable === 0;
-    statsNote.textContent = unavailable
-      ? 'Часть данных временно недоступна. Остальная статистика уже загружена.'
-      : '';
-    setProgress(requestId, unavailable ? 'Готово · часть данных недоступна' : 'Готово · профиль и статистика обновлены', 'done');
-  }
-
-  async function loadTask(label, promise, onSuccess, onFailure) {
+    processing = true;
+    updateControls();
     try {
-      const data = await promise;
-      if (requestId !== activeSearch) return;
-      onSuccess(data);
-      finishTask(label);
-    } catch {
-      if (requestId !== activeSearch) return;
-      onFailure();
-      finishTask(label, true);
+      for (const track of pending) await processTrack(track, settings);
+    } finally {
+      processing = false;
+      updateControls();
     }
   }
 
-  await Promise.all([
-    loadTask('Профиль', getJson('users', `/users/${user.id}`), (profile) => {
-      document.querySelector('#display-name').textContent = profile.displayName || user.displayName || user.name;
-      document.querySelector('#description').textContent = profile.description || 'У этого игрока нет описания профиля.';
-      document.querySelector('#description').classList.remove('copy-loading');
-      document.querySelector('#created-date').textContent = new Intl.DateTimeFormat('ru-RU', {
-        day: 'numeric', month: 'long', year: 'numeric'
-      }).format(new Date(profile.created));
-      document.querySelector('#created-date').classList.remove('copy-loading');
-    }, () => {
-      document.querySelector('#description').textContent = 'Описание профиля сейчас недоступно.';
-      document.querySelector('#description').classList.remove('copy-loading');
-      document.querySelector('#created-date').textContent = 'Недоступно';
-      document.querySelector('#created-date').classList.remove('copy-loading');
-    }),
-    loadTask('Друзья', getJson('friends', `/users/${user.id}/friends/count`), (data) => {
-      setCount('friends-count', formatCount(data));
-    }, () => setCount('friends-count', null)),
-    loadTask('Подписчики', getJson('friends', `/users/${user.id}/followers/count`), (data) => {
-      setCount('followers-count', formatCount(data));
-    }, () => setCount('followers-count', null)),
-    loadTask('Подписки', getJson('friends', `/users/${user.id}/followings/count`), (data) => {
-      setCount('following-count', formatCount(data));
-    }, () => setCount('following-count', null)),
-    loadTask('Аватар', getJson('thumbnails', `/users/avatar?userIds=${encodeURIComponent(user.id)}&size=150x150&format=Png&isCircular=false`), showAvatar, () => {})
-  ]);
-}
+  elements.bandButtons.forEach(button => {
+    button.addEventListener('click', () => {
+      elements.bandButtons.forEach(item => item.setAttribute('aria-pressed', String(item === button)));
+    });
+  });
+  elements.gain.addEventListener('input', () => {
+    elements.gainOutput.textContent = `+${elements.gain.value}`;
+  });
+  elements.fileInput.addEventListener('change', event => {
+    addFiles(event.target.files);
+    event.target.value = '';
+  });
+  elements.dropzone.addEventListener('dragover', event => {
+    event.preventDefault();
+    if (!processing) elements.dropzone.classList.add('is-dragging');
+  });
+  elements.dropzone.addEventListener('dragleave', event => {
+    if (!elements.dropzone.contains(event.relatedTarget)) elements.dropzone.classList.remove('is-dragging');
+  });
+  elements.dropzone.addEventListener('drop', event => {
+    event.preventDefault();
+    elements.dropzone.classList.remove('is-dragging');
+    addFiles(event.dataTransfer.files);
+  });
+  elements.clearAll.addEventListener('click', () => {
+    if (processing) return;
+    tracks.slice().forEach(track => removeTrack(track.id));
+  });
+  elements.processAll.addEventListener('click', processAll);
+  window.addEventListener('pagehide', () => {
+    tracks.forEach(track => {
+      URL.revokeObjectURL(track.sourceUrl);
+      if (track.outputUrl) URL.revokeObjectURL(track.outputUrl);
+    });
+  });
 
-form.addEventListener('submit', async (event) => {
-  event.preventDefault();
-  const username = input.value.trim();
-  if (!username) {
-    message.textContent = 'Введи ник игрока Roblox.';
-    message.hidden = false;
-    input.focus();
-    return;
-  }
-
-  const requestId = ++activeSearch;
-  button.disabled = true;
-  button.querySelector('span').textContent = 'Ищем…';
-  message.hidden = true;
-  searchStatus.hidden = true;
-  result.hidden = true;
-
-  try {
-    setProgress(requestId, 'Ищу аккаунт Roblox…');
-    const user = await findUser(username);
-    if (requestId !== activeSearch) return;
-    showProfileShell(user, requestId);
-    button.disabled = false;
-    button.querySelector('span').textContent = 'Найти игрока';
-    void loadProfileData(user, requestId);
-  } catch (error) {
-    if (requestId !== activeSearch) return;
-    searchStatus.hidden = true;
-    message.textContent = error instanceof TypeError || error.name === 'AggregateError'
-      ? 'Не удалось подключиться к Roblox. Возможно, Roblox или прокси временно недоступны.'
-      : error.message;
-    message.hidden = false;
-  } finally {
-    if (requestId === activeSearch) {
-      button.disabled = false;
-      button.querySelector('span').textContent = 'Найти игрока';
-    }
-  }
-});
+  updateControls();
+  showBootScreen();
+})();

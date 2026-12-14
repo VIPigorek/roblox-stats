@@ -1,0 +1,14 @@
+lamejs 1.2.1 is distributed under LGPL-3.0.
+License: https://www.gnu.org/licenses/lgpl-3.0.html
+Source: https://github.com/zhuker/lamejs
+
+Original project notice:
+
+Can I use LAME in my commercial program?
+
+Yes, you can, under the restrictions of the LGPL. The easiest
+way to do this is to:
+
+1. Link to LAME as a separate library (lame.min.js or lame.all.js).
+2. Acknowledge that you are using LAME and link to lame.sourceforge.net.
+3. If you modify LAME, release those modifications under the LGPL.
