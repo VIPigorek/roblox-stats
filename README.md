@@ -16,8 +16,8 @@ python3 -m http.server 8000
 
 ## Публикация
 
-GitHub Actions публикует сайт в GitHub Pages при каждом push в `main`. После первого успешного запуска workflow адрес сайта будет доступен в настройках репозитория в разделе **Settings → Pages**.
+GitHub Actions автоматически настраивает GitHub Pages и публикует сайт при каждом push в `main`. После успешного запуска workflow сайт будет доступен по адресу `https://vipigorek.github.io/roblox-stats/`.
 
-Если workflow попросит включить Pages, открой **Settings → Pages**, в разделе **Build and deployment** выбери **GitHub Actions**. Данные о друзьях или подписчиках могут быть недоступны, если Roblox ограничивает конкретный запрос.
+Данные о друзьях или подписчиках могут быть недоступны, если Roblox ограничивает конкретный запрос.
 
 Неофициальный фан-сайт. Roblox является товарным знаком Roblox Corporation.
