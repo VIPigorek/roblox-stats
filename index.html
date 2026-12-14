@@ -7,10 +7,10 @@
     <meta name="description" content="Тональный генератор для поиска настройки короба и обработка MP3 в подобранной басовой полосе.">
     <title>LOW END LAB — обработка баса для авто</title>
     <link rel="icon" href="./favicon.svg" type="image/svg+xml">
-    <link rel="stylesheet" href="./styles.css?v=3">
+    <link rel="stylesheet" href="./styles.css?v=5">
     <link rel="stylesheet" href="./animations.css?v=1">
     <script src="./vendor/lame.min.js" defer></script>
-    <script src="./app.js?v=2" defer></script>
+    <script src="./app.js?v=4" defer></script>
   </head>
   <body>
     <div class="boot-screen" id="boot-screen" role="status" aria-label="Загрузка LOW END LAB" hidden>
@@ -41,13 +41,31 @@
               <span><b>03</b> до 320 kbps</span>
             </div>
           </div>
-          <div class="hero-visual" aria-hidden="true">
-            <div class="visual-grid"></div>
-            <div class="visual-rings"><span></span><span></span><span></span></div>
-            <div class="woofer"><div class="woofer-inner"><div class="woofer-core"></div></div></div>
-            <div class="visual-frequency">37<span>Hz</span></div>
-            <div class="visual-wave"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
-            <div class="visual-caption">LOW FREQUENCY / ACTIVE</div>
+          <div class="hero-visual">
+            <div class="visual-grid" aria-hidden="true"></div>
+            <div class="spectrum-heading">
+              <span class="spectrum-title">BASS SPECTRUM</span>
+              <span class="spectrum-live"><i></i> LIVE</span>
+            </div>
+            <div class="spectrum-display" id="spectrum-display" role="img" aria-label="Низкочастотный спектр. Включи воспроизведение трека, чтобы увидеть активные частоты.">
+              <div class="spectrum-bars" id="spectrum-bars">
+                <span class="spectrum-column" data-frequency="23"><i></i><small>23</small></span>
+                <span class="spectrum-column" data-frequency="26"><i></i><small>26</small></span>
+                <span class="spectrum-column" data-frequency="29"><i></i><small>29</small></span>
+                <span class="spectrum-column" data-frequency="31"><i></i><small>31</small></span>
+                <span class="spectrum-column" data-frequency="33"><i></i><small>33</small></span>
+                <span class="spectrum-column" data-frequency="35"><i></i><small>35</small></span>
+                <span class="spectrum-column" data-frequency="37"><i></i><small>37</small></span>
+                <span class="spectrum-column" data-frequency="39"><i></i><small>39</small></span>
+                <span class="spectrum-column" data-frequency="41"><i></i><small>41</small></span>
+                <span class="spectrum-column" data-frequency="46"><i></i><small>46</small></span>
+                <span class="spectrum-column" data-frequency="55"><i></i><small>55</small></span>
+                <span class="spectrum-column" data-frequency="70"><i></i><small>70</small></span>
+                <span class="spectrum-column" data-frequency="100"><i></i><small>100</small></span>
+              </div>
+              <div class="spectrum-axis"><span>Hz</span><span>НИЗКИЕ ЧАСТОТЫ →</span></div>
+            </div>
+            <div class="spectrum-status" id="spectrum-status" role="status" aria-live="polite">Запусти трек — столбики покажут активные герцы</div>
           </div>
         </section>
 
@@ -112,11 +130,22 @@
             </div>
           </div>
 
+          <div class="setting-card export-setting">
+            <div class="setting-heading"><span class="setting-index">C</span><div><h3>Настройки скачивания</h3><p>Битрейт MP3 для новых обработанных треков</p></div></div>
+            <label class="sr-only" for="bitrate-select">Битрейт выходного MP3</label>
+            <select id="bitrate-select" class="bitrate-select">
+              <option value="320" selected>320 kbps · максимальное качество</option>
+              <option value="256">256 kbps · высокое качество</option>
+              <option value="192">192 kbps · сбалансировано</option>
+              <option value="128">128 kbps · компактный файл</option>
+            </select>
+          </div>
+
           <label class="dropzone" id="dropzone" for="file-input">
             <input id="file-input" class="sr-only" type="file" accept=".mp3,audio/mpeg" multiple>
             <span class="upload-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5M4.5 15.5v3A1.5 1.5 0 0 0 6 20h12a1.5 1.5 0 0 0 1.5-1.5v-3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
             <span class="drop-title">Перетащи MP3 сюда</span>
-            <span class="drop-subtitle">или <b>выбери файлы</b> на устройстве · до 15 МБ и 5 минут</span>
+            <span class="drop-subtitle">или <b>выбери несколько MP3</b> · можно добавлять ещё · до 15 МБ и 5 минут каждый</span>
             <span class="drop-footnote">Треки не загружаются на сервер — обработка происходит в браузере</span>
           </label>
           <p class="notice" id="notice" role="status" aria-live="polite" hidden></p>
@@ -124,7 +153,10 @@
           <div class="queue" id="queue" hidden>
             <div class="queue-heading">
               <div><p class="section-kicker">ОЧЕРЕДЬ ОБРАБОТКИ</p><h3><span id="track-count">0</span> <span id="track-word">треков</span></h3></div>
-              <button class="text-button" id="clear-all" type="button">Очистить список</button>
+              <div class="queue-actions">
+                <button class="download-archive" id="download-archive" type="button" hidden>↓ Скачать ZIP</button>
+                <button class="text-button" id="clear-all" type="button">Очистить список</button>
+              </div>
             </div>
             <div class="track-list" id="track-list"></div>
           </div>
