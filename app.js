@@ -40,17 +40,13 @@ async function getJson(api, path) {
 }
 
 async function searchUser(username) {
-  const response = await fetchApi('users', '/usernames/users', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-    body: JSON.stringify({ usernames: [username], excludeBannedUsers: false })
-  });
-  if (!response.ok) {
-    if (response.status === 429) throw new Error('Roblox временно ограничил запросы. Подожди немного и попробуй снова.');
-    throw new Error(`Не удалось выполнить поиск в Roblox (${response.status}). Попробуй позже.`);
-  }
-  const data = await response.json();
-  const user = data.data?.[0];
+  const searchResults = await getJson(
+    'users',
+    `/users/search?keyword=${encodeURIComponent(username)}&limit=10`
+  );
+  const user = searchResults.data?.find(
+    (candidate) => candidate.name?.toLowerCase() === username.toLowerCase()
+  );
   if (!user) throw new Error('Игрок с таким ником не найден. Проверь написание и попробуй снова.');
 
   const [profile, friends, followers, following, avatar] = await Promise.allSettled([
