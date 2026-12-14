@@ -16,7 +16,7 @@ python3 -m http.server 8000
 
 ## Публикация
 
-GitHub Actions автоматически настраивает GitHub Pages и публикует сайт при каждом push в `main`. После успешного запуска workflow сайт будет доступен по адресу `https://vipigorek.github.io/roblox-stats/`.
+В репозитории есть GitHub Actions workflow для автоматической публикации при каждом push в `main`. Для первой публикации открой **Settings → Pages** и выбери **GitHub Actions** в разделе **Build and deployment → Source**. После успешного запуска workflow сайт будет доступен по адресу `https://vipigorek.github.io/roblox-stats/`.
 
 Данные о друзьях или подписчиках могут быть недоступны, если Roblox ограничивает конкретный запрос.
 
