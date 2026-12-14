@@ -7,9 +7,23 @@
     <meta name="description" content="Открытая статистика профиля Roblox по нику: дата регистрации, друзья, подписчики и подписки.">
     <title>Roblox Stats — статистика профиля</title>
     <link rel="stylesheet" href="./styles.css">
-    <script src="./app.js?v=3" defer></script>
+    <link rel="stylesheet" href="./animations.css?v=1">
+    <script src="./app.js?v=4" defer></script>
   </head>
   <body>
+    <div class="site-loader" id="site-loader" role="status" aria-label="Загрузка сайта" hidden>
+      <div class="loader-orbit" aria-hidden="true">
+        <span class="orbit-ring orbit-ring-one"></span>
+        <span class="orbit-ring orbit-ring-two"></span>
+        <span class="orbit-spark orbit-spark-one"></span>
+        <span class="orbit-spark orbit-spark-two"></span>
+        <span class="loader-core">R</span>
+      </div>
+      <div class="loader-wordmark">ROBLOX<span>STATS</span></div>
+      <div class="loader-track" aria-hidden="true"><span></span></div>
+      <p>Подготавливаем профиль игрока</p>
+    </div>
+
     <main class="page-shell">
       <header class="topbar">
         <a class="brand" href="./" aria-label="Roblox Stats — главная">
@@ -31,10 +45,15 @@
           <button id="search-button" type="submit"><span>Найти игрока</span><span aria-hidden="true">→</span></button>
         </form>
         <p class="search-hint">Ищи по username, а не по отображаемому имени</p>
+        <div class="search-status" id="search-status" role="status" aria-live="polite" hidden>
+          <span class="status-spinner" aria-hidden="true"></span>
+          <span class="status-check" aria-hidden="true">✓</span>
+          <span id="search-status-text"></span>
+        </div>
         <p class="message" id="message" role="status" aria-live="polite" hidden></p>
       </section>
 
-      <section class="result" id="result" aria-label="Статистика игрока" hidden>
+      <section class="result" id="result" aria-label="Статистика игрока" aria-busy="false" hidden>
         <div class="profile-card">
           <div class="profile-main">
             <img class="avatar" id="avatar" alt="Аватар игрока" width="96" height="96" hidden>

@@ -10,6 +10,19 @@ const button = document.querySelector('#search-button');
 const message = document.querySelector('#message');
 const result = document.querySelector('#result');
 const statsNote = document.querySelector('#stats-note');
+const searchStatus = document.querySelector('#search-status');
+const searchStatusText = document.querySelector('#search-status-text');
+const pageLoader = document.querySelector('#site-loader');
+let activeSearch = 0;
+
+if (pageLoader) {
+  pageLoader.hidden = false;
+  requestAnimationFrame(() => pageLoader.classList.add('is-visible'));
+  window.setTimeout(() => {
+    pageLoader.classList.add('is-leaving');
+    window.setTimeout(() => { pageLoader.hidden = true; }, 500);
+  }, 900);
+}
 
 async function fetchApi(api, path, options = {}) {
   let lastResponse = null;
@@ -39,7 +52,7 @@ async function getJson(api, path) {
   return response.json();
 }
 
-async function searchUser(username) {
+async function findUser(username) {
   const searchResults = await getJson(
     'users',
     `/users/search?keyword=${encodeURIComponent(username)}&limit=10`
@@ -48,64 +61,132 @@ async function searchUser(username) {
     (candidate) => candidate.name?.toLowerCase() === username.toLowerCase()
   );
   if (!user) throw new Error('Игрок с таким ником не найден. Проверь написание и попробуй снова.');
-
-  const [profile, friends, followers, following, avatar] = await Promise.allSettled([
-    getJson('users', `/users/${user.id}`),
-    getJson('friends', `/users/${user.id}/friends/count`),
-    getJson('friends', `/users/${user.id}/followers/count`),
-    getJson('friends', `/users/${user.id}/followings/count`),
-    getJson('thumbnails', `/users/avatar?userIds=${encodeURIComponent(user.id)}&size=150x150&format=Png&isCircular=false`)
-  ]);
-  if (profile.status === 'rejected') throw profile.reason;
-  return { user, profile: profile.value, counts: [friends, followers, following], avatar };
+  return user;
 }
 
-function formatCount(resultItem) {
-  if (resultItem.status !== 'fulfilled' || typeof resultItem.value.count !== 'number') return null;
-  return new Intl.NumberFormat('ru-RU').format(resultItem.value.count);
+function setProgress(requestId, text, state = 'loading') {
+  if (requestId !== activeSearch) return;
+  searchStatus.dataset.state = state;
+  searchStatusText.textContent = text;
+  searchStatus.hidden = false;
+}
+
+function setCountLoading(id) {
+  const value = document.querySelector(`#${id}`);
+  value.textContent = '';
+  value.classList.add('is-skeleton');
+  value.closest('.stat-card').classList.add('is-loading');
 }
 
 function setCount(id, count) {
-  const element = document.querySelector(`#${id}`);
-  element.textContent = count ?? 'Недоступно';
-  element.classList.toggle('unavailable', count === null);
+  const value = document.querySelector(`#${id}`);
+  value.textContent = count ?? 'Недоступно';
+  value.classList.remove('is-skeleton');
+  value.classList.toggle('unavailable', count === null);
+  value.closest('.stat-card').classList.remove('is-loading');
+  value.classList.remove('value-pop');
+  void value.offsetWidth;
+  value.classList.add('value-pop');
 }
 
-function showProfile({ user, profile, counts, avatar: avatarResult }) {
-  document.querySelector('#display-name').textContent = profile.displayName || user.displayName || user.name;
-  document.querySelector('#profile-username').textContent = `@${profile.name || user.name}`;
-  document.querySelector('#description').textContent = profile.description || 'У этого игрока нет описания профиля.';
-  document.querySelector('#created-date').textContent = new Intl.DateTimeFormat('ru-RU', {
-    day: 'numeric', month: 'long', year: 'numeric'
-  }).format(new Date(profile.created));
+function formatCount(data) {
+  return typeof data.count === 'number' ? new Intl.NumberFormat('ru-RU').format(data.count) : null;
+}
+
+function showProfileShell(user, requestId) {
+  document.querySelector('#display-name').textContent = user.displayName || user.name;
+  document.querySelector('#profile-username').textContent = `@${user.name}`;
+  document.querySelector('#description').textContent = 'Загружаю описание профиля…';
+  document.querySelector('#description').classList.add('copy-loading');
+  document.querySelector('#created-date').textContent = 'Загружаю…';
+  document.querySelector('#created-date').classList.add('copy-loading');
   document.querySelector('#account-id').textContent = `ID ${user.id}`;
 
   const profileLink = document.querySelector('#profile-link');
   profileLink.href = `https://www.roblox.com/users/${encodeURIComponent(user.id)}/profile`;
 
   const avatar = document.querySelector('#avatar');
-  const placeholder = document.querySelector('#avatar-placeholder');
-  const avatarUrl = avatarResult.status === 'fulfilled' ? avatarResult.value.data?.[0]?.imageUrl : null;
   avatar.hidden = true;
-  placeholder.hidden = false;
-  if (avatarUrl) {
-    avatar.onload = () => { avatar.hidden = false; placeholder.hidden = true; };
-    avatar.onerror = () => { avatar.hidden = true; placeholder.hidden = false; };
-    avatar.src = avatarUrl;
-  } else {
-    avatar.removeAttribute('src');
+  avatar.removeAttribute('src');
+  document.querySelector('#avatar-placeholder').hidden = false;
+  for (const id of ['friends-count', 'followers-count', 'following-count']) setCountLoading(id);
+
+  statsNote.hidden = true;
+  result.setAttribute('aria-busy', 'true');
+  result.hidden = false;
+  setProgress(requestId, 'Нашёл аккаунт — загружаю профиль и счётчики…');
+}
+
+function showAvatar(avatarResult) {
+  const avatar = document.querySelector('#avatar');
+  const placeholder = document.querySelector('#avatar-placeholder');
+  const avatarUrl = avatarResult.data?.[0]?.imageUrl;
+  if (!avatarUrl) return;
+  avatar.onload = () => { avatar.hidden = false; placeholder.hidden = true; };
+  avatar.onerror = () => { avatar.hidden = true; placeholder.hidden = false; };
+  avatar.src = avatarUrl;
+}
+
+async function loadProfileData(user, requestId) {
+  let pending = 5;
+  let unavailable = 0;
+
+  function finishTask(label, failed = false) {
+    if (requestId !== activeSearch) return;
+    pending -= 1;
+    if (failed) unavailable += 1;
+    if (pending > 0) {
+      setProgress(requestId, `${label} готово · загружаю ещё ${pending} ${pending === 1 ? 'показатель' : 'показателя'}…`);
+      return;
+    }
+
+    result.setAttribute('aria-busy', 'false');
+    statsNote.hidden = unavailable === 0;
+    statsNote.textContent = unavailable
+      ? 'Часть данных временно недоступна. Остальная статистика уже загружена.'
+      : '';
+    setProgress(requestId, unavailable ? 'Готово · часть данных недоступна' : 'Готово · профиль и статистика обновлены', 'done');
   }
 
-  const values = counts.map(formatCount);
-  setCount('friends-count', values[0]);
-  setCount('followers-count', values[1]);
-  setCount('following-count', values[2]);
-  const unavailableCount = values.filter((value) => value === null).length;
-  statsNote.hidden = unavailableCount === 0;
-  statsNote.textContent = unavailableCount
-    ? 'Некоторые счётчики сейчас недоступны в Roblox. Остальные данные профиля показаны.'
-    : '';
-  result.hidden = false;
+  async function loadTask(label, promise, onSuccess, onFailure) {
+    try {
+      const data = await promise;
+      if (requestId !== activeSearch) return;
+      onSuccess(data);
+      finishTask(label);
+    } catch {
+      if (requestId !== activeSearch) return;
+      onFailure();
+      finishTask(label, true);
+    }
+  }
+
+  await Promise.all([
+    loadTask('Профиль', getJson('users', `/users/${user.id}`), (profile) => {
+      document.querySelector('#display-name').textContent = profile.displayName || user.displayName || user.name;
+      document.querySelector('#description').textContent = profile.description || 'У этого игрока нет описания профиля.';
+      document.querySelector('#description').classList.remove('copy-loading');
+      document.querySelector('#created-date').textContent = new Intl.DateTimeFormat('ru-RU', {
+        day: 'numeric', month: 'long', year: 'numeric'
+      }).format(new Date(profile.created));
+      document.querySelector('#created-date').classList.remove('copy-loading');
+    }, () => {
+      document.querySelector('#description').textContent = 'Описание профиля сейчас недоступно.';
+      document.querySelector('#description').classList.remove('copy-loading');
+      document.querySelector('#created-date').textContent = 'Недоступно';
+      document.querySelector('#created-date').classList.remove('copy-loading');
+    }),
+    loadTask('Друзья', getJson('friends', `/users/${user.id}/friends/count`), (data) => {
+      setCount('friends-count', formatCount(data));
+    }, () => setCount('friends-count', null)),
+    loadTask('Подписчики', getJson('friends', `/users/${user.id}/followers/count`), (data) => {
+      setCount('followers-count', formatCount(data));
+    }, () => setCount('followers-count', null)),
+    loadTask('Подписки', getJson('friends', `/users/${user.id}/followings/count`), (data) => {
+      setCount('following-count', formatCount(data));
+    }, () => setCount('following-count', null)),
+    loadTask('Аватар', getJson('thumbnails', `/users/avatar?userIds=${encodeURIComponent(user.id)}&size=150x150&format=Png&isCircular=false`), showAvatar, () => {})
+  ]);
 }
 
 form.addEventListener('submit', async (event) => {
@@ -118,21 +199,32 @@ form.addEventListener('submit', async (event) => {
     return;
   }
 
+  const requestId = ++activeSearch;
   button.disabled = true;
   button.querySelector('span').textContent = 'Ищем…';
   message.hidden = true;
+  searchStatus.hidden = true;
   result.hidden = true;
-  statsNote.hidden = true;
+
   try {
-    const data = await searchUser(username);
-    showProfile(data);
+    setProgress(requestId, 'Ищу аккаунт Roblox…');
+    const user = await findUser(username);
+    if (requestId !== activeSearch) return;
+    showProfileShell(user, requestId);
+    button.disabled = false;
+    button.querySelector('span').textContent = 'Найти игрока';
+    void loadProfileData(user, requestId);
   } catch (error) {
+    if (requestId !== activeSearch) return;
+    searchStatus.hidden = true;
     message.textContent = error instanceof TypeError
       ? 'Не удалось подключиться к Roblox. Возможно, Roblox или прокси временно недоступны.'
       : error.message;
     message.hidden = false;
   } finally {
-    button.disabled = false;
-    button.querySelector('span').textContent = 'Найти игрока';
+    if (requestId === activeSearch) {
+      button.disabled = false;
+      button.querySelector('span').textContent = 'Найти игрока';
+    }
   }
 });
