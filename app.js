@@ -329,9 +329,8 @@ import { setupExcursion } from './excursion.js';
     spectrumLegend.hidden = !overlay;
     elements.spectrumColumns.forEach((column, index) => {
       const center = SPECTRUM_FREQUENCIES[index];
-      const low = index === 0 ? 20 : (SPECTRUM_FREQUENCIES[index - 1] + center) / 2;
-      const high = index === SPECTRUM_FREQUENCIES.length - 1
-        ? center + 15 : (center + SPECTRUM_FREQUENCIES[index + 1]) / 2;
+      const low = center - 2;
+      const high = center + 2;
       const bars = column.querySelectorAll('i');
       bars[1].hidden = !overlay;
       branches.forEach(({ nodes, after }) => {
@@ -815,7 +814,8 @@ import { setupExcursion } from './excursion.js';
     } else {
       measured.textContent = `Изменение в полосе: ${delta >= 0 ? '+' : ''}${delta.toFixed(1)} дБ (${beforeDb.toFixed(1)} → ${afterDb.toFixed(1)} dBFS)`;
     }
-    if (sourceHz) measured.textContent += ` · бас ${sourceHz} → ${settings.center} Гц`;
+    if (sourceHz && settings.retune === 'replace') measured.textContent += ` · адаптивная замена → ${settings.center} Гц`;
+    else if (sourceHz) measured.textContent += ` · бас ${sourceHz} → ${settings.center} Гц`;
     else if (settings.retune) measured.textContent += ' · перенастройка не потребовалась или исходный бас слишком слабый';
 
     const url = URL.createObjectURL(blob);

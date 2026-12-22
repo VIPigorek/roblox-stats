@@ -141,6 +141,52 @@ function findBass(power, settings, targetPower) {
   return strongest > 1e-6 && strongest > 4 * targetPower ? sourceHz : null;
 }
 
+const HOP = RATE / 10;
+
+// Analyse overlapping 400 ms windows, keeping stereo power even for anti-phase bass.
+function bassTimeline(channels, settings) {
+  const samples = channels.map(channel => {
+    const down = new Float32Array(Math.ceil(channel.length / DECIMATION));
+    const first = filter('lowpass', 190);
+    const second = filter('lowpass', 190);
+    for (let i = 0; i < channel.length; i++) {
+      const sample = second(first(channel[i]));
+      if (i % DECIMATION === 0) down[i / DECIMATION] = sample;
+    }
+    return down;
+  });
+  const real = new Float64Array(FFT_SIZE);
+  const imag = new Float64Array(FFT_SIZE);
+  const power = new Float64Array(Math.ceil(160 / BIN_WIDTH));
+  const window = Float64Array.from({ length: 400 }, (_, i) => .5 - .5 * Math.cos(2 * Math.PI * i / 400));
+  const notes = [];
+  for (let start = 0; start < channels[0].length; start += HOP) {
+    const offset = Math.round((start + HOP / 2) / DECIMATION) - 200;
+    power.fill(0);
+    for (const channel of samples) {
+      real.fill(0);
+      imag.fill(0);
+      for (let i = 0; i < window.length; i++) real[i] = (channel[offset + i] || 0) * window[i];
+      fft(real, imag);
+      for (let bin = 1; bin < power.length; bin++) {
+        power[bin] += (real[bin] ** 2 + imag[bin] ** 2) / 40000;
+      }
+    }
+    let best = Math.max(1e-6, 2 * bandPower(power, settings.low, settings.high));
+    let note = 0;
+    for (let hz = 20; hz <= 150; hz++) {
+      if (hz >= settings.low - 3 && hz <= settings.high + 3) continue;
+      const energy = bandPower(power, hz - 2, hz + 2);
+      if (energy > best) {
+        best = energy;
+        note = hz;
+      }
+    }
+    notes.push(note);
+  }
+  return notes;
+}
+
 function makeTail(settings) {
   if (!settings.sustainMs) return () => 0;
   const modes = [0.2, 0.5, 0.8].map((fraction, index) => {
@@ -166,22 +212,24 @@ function makeTail(settings) {
   };
 }
 
-function makeChannel(settings, sourceHz) {
+function makeChannel(settings) {
   const low = filter('lowshelf', Math.max(12, settings.low * 0.5), 1, -settings.attenuation);
   const high = filter('highshelf', settings.high * 2, 1, -settings.attenuation);
   const eq = filter('peak', settings.center, settings.center / (settings.high - settings.low), settings.gain);
-  const subtract = sourceHz && settings.retune === 'replace' ? filter('bandpass', sourceHz, 4) : () => 0;
-  return sample => eq(high(low(sample - subtract(sample))));
+  return sample => eq(high(low(sample)));
 }
 
-function render(left, right, settings, sourceHz) {
+function render(left, right, settings, sourceHz, notes) {
   const length = left.length + Math.ceil(settings.sustainMs * RATE / 1000);
   const output = [new Float32Array(length), new Float32Array(length)];
-  const equalizeLeft = makeChannel(settings, sourceHz);
-  const equalizeRight = makeChannel(settings, sourceHz);
+  const equalizeLeft = makeChannel(settings);
+  const equalizeRight = makeChannel(settings);
   const tail = makeTail(settings);
   const detectorLeft = filter('bandpass', sourceHz || settings.center, 2);
   const detectorRight = filter('bandpass', sourceHz || settings.center, 2);
+  let current = null;
+  let previous = null;
+  const fade = Math.round(RATE * .035);
   const crossover = Math.max(100, settings.high * 1.5);
   const sideHigh1 = filter('highpass', crossover);
   const sideHigh2 = filter('highpass', crossover);
@@ -201,11 +249,38 @@ function render(left, right, settings, sourceHz) {
   for (let index = 0; index < length; index += 1) {
     const sourceLeft = left[index] || 0;
     const sourceRight = right[index] || 0;
-    let l = equalizeLeft(sourceLeft);
-    let r = equalizeRight(sourceRight);
+    let bassLeft = 0;
+    let bassRight = 0;
+    if (notes && index % HOP === 0 && index < left.length) {
+      const hz = notes[index / HOP];
+      if (hz !== (current?.hz || 0)) {
+        previous = current;
+        current = hz ? { hz, l: filter('bandpass', hz, 3), r: filter('bandpass', hz, 3) } : null;
+        // Prime the new filter before crossfading to avoid a dip at each note change.
+        if (current) {
+          for (let i = Math.max(0, index - HOP); i < index; i++) {
+            current.l(left[i]);
+            current.r(right[i]);
+          }
+        }
+      } else previous = current;
+    }
+    if (notes) {
+      bassLeft = current?.l(sourceLeft) || 0;
+      bassRight = current?.r(sourceRight) || 0;
+      const elapsed = index % HOP;
+      if (previous !== current && elapsed < fade && index >= HOP && index < left.length) {
+        const weight = .5 - .5 * Math.cos(Math.PI * elapsed / fade);
+        bassLeft = weight * bassLeft + (1 - weight) * (previous?.l(sourceLeft) || 0);
+        bassRight = weight * bassRight + (1 - weight) * (previous?.r(sourceRight) || 0);
+      }
+    }
+    let l = equalizeLeft(sourceLeft - bassLeft);
+    let r = equalizeRight(sourceRight - bassRight);
     if (sourceHz) {
       // Detect both channels independently so opposing phases still drive the bass.
-      const energy = (detectorLeft(sourceLeft) ** 2 + detectorRight(sourceRight) ** 2) / 2;
+      const energy = notes ? (bassLeft ** 2 + bassRight ** 2) / 2
+        : (detectorLeft(sourceLeft) ** 2 + detectorRight(sourceRight) ** 2) / 2;
       const speed = energy > envelope ? attack : release;
       envelope = speed * envelope + (1 - speed) * energy;
       const amplitude = Math.min(0.35, Math.max(0, Math.sqrt(2 * envelope) - 0.0015));
@@ -279,8 +354,9 @@ self.onmessage = ({ data: { channels, settings, measurement } }) => {
     progress(12, 'Измеряем исходный бас…');
     const power = measure(channels, left.length);
     const before = bandPower(power, settings.low, settings.high);
-    const sourceHz = findBass(power, settings, before);
-    const { output, gain } = render(left, right, settings, sourceHz);
+    const notes = settings.retune === 'replace' ? bassTimeline(channels, settings) : null;
+    const sourceHz = notes ? notes.find(Boolean) : findBass(power, settings, before);
+    const { output, gain } = render(left, right, settings, sourceHz, notes);
     const blob = encode(output, gain, settings.bitrate);
     self.postMessage({ blob, before, sourceHz, samples: left.length, outputSamples: output[0].length });
   } catch (error) {
