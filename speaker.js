@@ -23,9 +23,10 @@ function braidedLeadMaterial() {
   }
   const map = new T.CanvasTexture(tile);
   map.wrapS = T.RepeatWrapping;
-  map.repeat.x = 5;
+  map.repeat.x = 3;
+  map.anisotropy = 4;
   map.colorSpace = T.SRGBColorSpace;
-  return new T.MeshStandardMaterial({map, roughness: .48, metalness: .34});
+  return new T.MeshStandardMaterial({map, roughness: .52, metalness: .62});
 }
 
 function leadGeometry(sign, z, stroke) {
@@ -33,8 +34,8 @@ function leadGeometry(sign, z, stroke) {
   const path = new T.CatmullRomCurve3([
     new T.Vector3(sign * 93, 10, z),
     new T.Vector3(sign * 89, 15, z),
-    new T.Vector3(sign * 76, 20, z * 1.65),
-    new T.Vector3(sign * 58, 15 + stroke * .53, z * 1.8),
+    new T.Vector3(sign * 76, z > 0 ? 24 : 17, z * 1.65),
+    new T.Vector3(sign * 58, (z > 0 ? 17 : 13) + stroke * .53, z * 1.8),
     new T.Vector3(sign * 44, 11 + stroke * .85, z * 1.4),
     new T.Vector3(sign * lug, 10 + stroke, z)
   ]);
@@ -43,6 +44,95 @@ function leadGeometry(sign, z, stroke) {
 
 function finish(color, roughness, metalness = 0) {
   return new T.MeshStandardMaterial({ color, roughness, metalness, side: T.DoubleSide });
+}
+
+// Broad softboxes give the machined surfaces continuous highlights during rotation.
+function studio() {
+  const panel = document.createElement('canvas');
+  panel.width = 1024;
+  panel.height = 512;
+  const ctx = panel.getContext('2d');
+  ctx.fillStyle = '#11131a';
+  ctx.fillRect(0, 0, 1024, 512);
+  for (const [x, y, w, h, color] of [
+    [60, 85, 280, 62, '#ffffff'], [366, 110, 30, 250, '#e8f3ff'],
+    [640, 165, 190, 130, '#fdf4e7'], [903, 45, 70, 265, '#c5d6ff'],
+    [40, 350, 240, 14, '#c9d6ff'], [490, 60, 280, 32, '#ffffff']
+  ]) {
+    ctx.fillStyle = color;
+    ctx.fillRect(x, y, w, h);
+  }
+  const map = new T.CanvasTexture(panel);
+  map.mapping = T.EquirectangularReflectionMapping;
+  map.colorSpace = T.SRGBColorSpace;
+  return map;
+}
+
+// Filter fine details with mipmaps instead of modelling hundreds of subpixel edges.
+function surface(material, type) {
+  const tile = document.createElement('canvas');
+  tile.width = tile.height = 512;
+  const ctx = tile.getContext('2d');
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, 512, 512);
+  if (type === 'coil') {
+    for (let i = 0; i < 64; i++) {
+      const strip = ctx.createLinearGradient(0,i*8,0,i*8+8);
+      strip.addColorStop(0,'#603123');
+      strip.addColorStop(.28,'#ffdea2');
+      strip.addColorStop(.65,'#efaa77');
+      strip.addColorStop(1,'#80402a');
+      ctx.fillStyle = strip;
+      ctx.fillRect(0,i*8,512,8);
+    }
+  } else if (type === 'stitch') {
+    ctx.fillStyle = '#19191b';
+    ctx.fillRect(0,0,512,512);
+    ctx.strokeStyle = '#ded5ba';
+    ctx.lineWidth = 162;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(160,256);
+    ctx.lineTo(352,256);
+    ctx.stroke();
+  } else {
+    let seed = 43;
+    for (let i = 0; i < 512 * 512; i++) {
+      seed = Math.imul(1664525, seed) + 1013904223;
+      const shade = 160 + (seed >>> 26);
+      ctx.fillStyle = 'rgb(' + shade + ',' + shade + ',' + shade + ')';
+      ctx.fillRect(i % 512, Math.floor(i / 512), 1, 1);
+    }
+  }
+  const map = new T.CanvasTexture(tile);
+  map.colorSpace = T.SRGBColorSpace;
+  map.wrapS = T.RepeatWrapping;
+  map.repeat.x = {stitch:112, coil:1, paper:4}[type];
+  map.anisotropy = 4;
+  material.map = map;
+  return material;
+}
+
+function eyelet(outer, inner, depth, sides = 48, boreSides = 32) {
+  const outline = new T.Shape();
+  for (let i = 0; i < sides; i++) {
+    const angle = turn*i/sides;
+    if (i === 0) outline.moveTo(outer,0);
+    else outline.lineTo(outer*Math.cos(angle),outer*Math.sin(angle));
+  }
+  outline.closePath();
+  const hole = new T.Path();
+  for (let i = 0; i < boreSides; i++) {
+    const angle = -turn*i/boreSides;
+    if (i === 0) hole.moveTo(inner,0);
+    else hole.lineTo(inner*Math.cos(angle),inner*Math.sin(angle));
+  }
+  hole.closePath();
+  outline.holes.push(hole);
+  const geometry = new T.ExtrudeGeometry(outline, {
+    depth, bevelSize:.16, bevelThickness:.14, bevelSegments:2
+  });
+  return geometry.rotateX(-Math.PI/2);
 }
 
 function createModel() {
@@ -57,13 +147,13 @@ function createModel() {
   sections.visible = movingSections.visible = false;
   const suspension = [];
   const ribs = [];
-  const steel = finish(0xaaaeb5, .25, .75);
+  const steel = finish(0xc5c9cc, .27, .88);
   const casting = finish(0x292a30, .43, .46);
   const rubber = finish(0x19191c, .69);
-  const paper = finish(0x232226, .83);
+  const paper = surface(finish(0x38363a, .76), 'paper');
   const black = finish(0x080809, .68);
-  const copper = finish(0xc6672a, .32, .55);
-  const fabric = finish(0xc38942, .78);
+  const copper = surface(finish(0xff9358, .31, .48), 'coil');
+  const fabric = finish(0x794221, .78);
   const winding = finish(0x75351e, .46, .42);
 
   function mesh(geometry, material, parent = assembly) {
@@ -77,6 +167,20 @@ function createModel() {
   function lathe(profile, material, parent, flex) {
     const points = profile.map(([r, y]) => new T.Vector2(r, y));
     const geometry = new T.LatheGeometry(points, segments, Math.PI / 2);
+    if (material === paper || material === fabric) {
+      // Occlusion inside the cone and between the folds of the spider.
+      const position = geometry.attributes.position;
+      const colors = new T.BufferAttribute(new Float32Array(position.count * 3), 3);
+      for (let i = 0; i < position.count; i++) {
+        const height = position.getY(i);
+        const light = material === paper
+          ? .16 + .84 * T.MathUtils.smoothstep(height, 27, 68)
+          : .22 + .78 * T.MathUtils.smoothstep(height, 1.8, 6.2);
+        colors.setXYZ(i, light, light, light);
+      }
+      geometry.setAttribute('color', colors);
+      material.vertexColors = true;
+    }
     // Close both exposed radial faces so the cut shows solid material.
     if (points[0].equals(points.at(-1))) {
       const face = new T.ShapeGeometry(new T.Shape(points.slice(0, -1)));
@@ -91,6 +195,11 @@ function createModel() {
         positions.setY(i, positions.getY(i) + 18 * weight);
       }
       geometry.morphAttributes.position = [positions];
+    }
+    if (material === copper) {
+      const uv = geometry.attributes.uv;
+      const pos = geometry.attributes.position;
+      for (let i=0; i<uv.count; i++) uv.setY(i, (pos.getY(i)+65)/53);
     }
     const part = mesh(geometry, material, parent);
     if (flex) suspension.push(part);
@@ -108,19 +217,54 @@ function createModel() {
   band(13, 82, -96, -86, steel, assembly, 2);
   // Keep the mating faces apart even when viewed inside the cutaway.
   band(13, 31, -85.9, -12, steel);
-  band(43, 86, -85.9, -39, casting);
+  band(43, 86, -85.9, -63, casting);
+  band(43, 86, -62.9, -62, black);
+  band(43, 86, -61.9, -39, casting);
+  band(13.1, 16, -97, -96.1, black);
+  band(74, 79, -97, -96.1, casting);
+  const machined = finish(0x737781,.28,.8);
+  const socket = eyelet(3.9,1.9,1.1,40,6);
+  const vent = eyelet(5.2,3.8,.65);
+  const gasket = finish(0x111113,.54);
+  for (let i=0; i<12; i++) {
+    const angle = (i+.5)*turn/12;
+    const ring = mesh(vent,machined);
+    ring.position.set(44*Math.cos(angle),-96.9,-44*Math.sin(angle));
+    const bore = mesh(new T.CylinderGeometry(3.9,3.9,.18,28),black);
+    bore.position.set(ring.position.x,-96.18,ring.position.z);
+    const parts = [ring,bore];
+    if (i%2===0) {
+      const bolt = mesh(socket, casting);
+      bolt.position.set(65*Math.cos(angle),-97.3,-65*Math.sin(angle));
+      parts.push(bolt);
+    }
+    ribs.push({angle,parts});
+  }
   band(86.1, 90, -87, -38, rubber, assembly, 2);
+  band(90.1,91,-85,-82,gasket);
+  band(90.1,91,-43,-40,gasket);
+  band(90.1,90.7,-64,-61,black);
   band(41, 83, -38.9, -29, steel);
   band(41, 70, -28.9, -26, black);
-  band(49, 68, -25.9, -19, casting);
+  // Cooling windows between the top plate and the spider landing.
+  for (let i=0; i<16; i++) {
+    const angle=(i+.5)*turn/16;
+    const spacer=mesh(new T.BoxGeometry(15,7,10),casting);
+    spacer.position.set(61*Math.cos(angle),-22.5,-61*Math.sin(angle));
+    spacer.rotation.y=angle;
+    ribs.push({angle,parts:[spacer]});
+  }
   band(53, 78, -18.9, -13, steel);
   band(54, 80, -12.9, -9, casting);
   band(73, 86, -8.9, -3, casting);
   band(77, 86, -2.9, 5, casting);
+  band(78,83,5.1,6.6,black);
   band(138, 152, 59, 67, casting);
   band(133, 153, 67.1, 74, rubber, assembly, 2);
   band(152.1, 152.5, 61, 62, black);
 
+  band(149,151,74.1,74.9,gasket);
+  band(136,137.5,74.1,74.8,black);
   const shape = new T.Shape();
   shape.moveTo(75, -3);
   shape.lineTo(85, -3);
@@ -136,10 +280,17 @@ function createModel() {
     support.rotation.y = angle;
     const recess = mesh(new T.CylinderGeometry(4.3, 4.3, .45, 28), black);
     recess.position.set(144 * Math.cos(angle), 74, -144 * Math.sin(angle));
-    const screw = mesh(new T.CylinderGeometry(2.5, 2.5, .55, 6), casting);
+    const screw = mesh(socket, machined);
     screw.position.copy(recess.position);
-    ribs.push({angle, parts:[support, recess, screw]});
+    screw.position.y += .44;
+    const fin = mesh(rib, gasket);
+    fin.scale.set(1.014, .98, .3);
+    fin.rotation.y = angle;
+    fin.position.y = 1.8;
+    ribs.push({angle, parts:[support, recess, screw, fin]});
   }
+  const nut = eyelet(5,2.7,1.45,6);
+  const red = finish(0xb1070b,.3);
   const braid = braidedLeadMaterial();
   for (const sign of [-1, 1]) {
     const mount = mesh(new T.BoxGeometry(15, 8, 24), casting);
@@ -147,12 +298,34 @@ function createModel() {
     for (const z of [-6, 6]) {
       const post = mesh(new T.CylinderGeometry(4.2, 4.2, 21, 24), steel);
       post.position.set(sign * 93, -9, z);
-      const tip = mesh(new T.CylinderGeometry(4.4, 4.4, 3, 24), z > 0 ? finish(0xc92d28,.42) : black);
+      const tip = mesh(new T.CylinderGeometry(4.4, 4.4, 3, 24), z > 0 ? red : black);
       tip.position.set(sign * 93, -17, z);
+      const clamp = mesh(nut, machined);
+      clamp.position.set(sign * 93,8.2,z);
+      const collar = mesh(new T.CylinderGeometry(4.65,4.65,3,32),z>0 ? red : black);
+      collar.position.set(sign*93,-2,z);
+      const plunger = mesh(new T.CylinderGeometry(3.4,3.4,5,32),steel);
+      plunger.position.set(sign*93,-21,z);
+      const button = mesh(new T.CylinderGeometry(4.6,4.6,2,32),machined);
+      button.position.set(sign*93,-24,z);
+      const entry = mesh(eyelet(3.2,2.4,.65),steel);
+      entry.rotation.z = -sign*Math.PI/2;
+      entry.position.set(sign*97,-10,z);
+      const opening = mesh(new T.CylinderGeometry(2.45,2.45,.35,32),black);
+      opening.rotation.z = Math.PI/2;
+      opening.position.set(sign*97.35,-10,z);
       const lug = mesh(new T.CylinderGeometry(3, 3, 3.5, 20), steel);
       lug.position.set(sign * 93, 9, z);
-      const solder = mesh(new T.SphereGeometry(2, 16, 10), steel, moving);
+      const solder = mesh(new T.SphereGeometry(2.4, 20, 12), steel, moving);
       solder.position.set(sign * Math.sqrt(34 ** 2 - z ** 2), 10, z);
+      // Enamelled tails follow the former from each solder pad into the winding.
+      const tail = new T.CatmullRomCurve3([
+        new T.Vector3(sign*33.5,10,z),
+        new T.Vector3(sign*33.7,7,z*1.12),
+        new T.Vector3(sign*33.9,-7,z*1.12),
+        new T.Vector3(sign*34.8,-12.5,z)
+      ]);
+      mesh(new T.TubeGeometry(tail,18,.48,8,false),finish(0xe28343,.32,.6),moving);
       // Reuse the suspension's displacement so the terminal stays fixed
       // while the solder joint follows the coil without rebuilding tubes.
       const lead = leadGeometry(sign, z, 0);
@@ -170,6 +343,9 @@ function createModel() {
     return [34 + 44*t, 4 + 2.2*Math.sin(turn*5*t), 1-t];
   });
   lathe(spider, fabric, assembly, true);
+  lathe(spider.map(([r,y,w]) => [r,y-3.1,w]),finish(0x895022,.76),assembly,true);
+  band(34.1,36,1.4,5.3,winding,moving);
+  band(34.1,36,-1,1.3,black,moving);
   lathe([[33,15],[38,17],[53,25],[74,39],[92,57],[102,71],[108,72],[108,74],
     [101,74],[90,59],[72,41],[51,27],[33,18],[33,15]], paper, moving);
   const roll = Array.from({length: 49}, (_, i) => {
@@ -178,12 +354,15 @@ function createModel() {
   });
   lathe(roll, rubber, assembly, true);
   band(101, 104, 74.1, 74.5, black, moving);
-  band(101, 102, 74.6, 75, casting, moving);
+  const thread=surface(finish(0xc3b691,.74),'stitch');
+  lathe([[101,74.65],[103,74.65]],thread,moving);
+  lathe([[104,74.8],[105.5,74.8]],thread,moving);
   const cap = Array.from({length: 30}, (_, i) => {
     const t = i / 29;
     return [59*t, 65 - 32*t*t];
   });
-  lathe(cap, finish(0x18181b,.34,.15), moving);
+  lathe(cap, finish(0x141418,.51,.28), moving);
+  band(58.6,60.3,32.7,34.2,black,moving);
   const label = document.createElement('canvas');
   label.width = 512;
   label.height = 192;
@@ -227,15 +406,21 @@ export function createSpeaker(canvas) {
   const camera = new T.PerspectiveCamera(32,1,300,1600);
   const model = createModel();
   scene.add(model.assembly);
-  scene.add(new T.HemisphereLight(0xfffaff,0x9996a3,1.35));
+  scene.environment = studio();
+  scene.environmentIntensity = 1.25;
+  renderer.toneMapping = T.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.16;
+  scene.add(new T.HemisphereLight(0xfffaff,0x9996a3,.67));
   function light(color, strength, x,y,z) {
     const lamp = new T.DirectionalLight(color,strength);
     lamp.position.set(x,y,z);
     scene.add(lamp);
   }
-  light(0xfff7ee,3.8,-3,5,3);
-  light(0xb8ccff,5,2,2,-3);
-  light(0xf8faff,1.6,4,-1,3);
+  light(0xfff7ee,2.7,-3,5,3);
+  light(0xafcaff,6,2,2,-3);
+  light(0xf8faff,1.1,4,-1,3);
+  light(0xffbc82,2.5,-3,.5,-2);
+  light(0x9eb7d5,1.9,-1,-5,-3);
   let azimuth = 0;
   let elevation = .43;
   let drag;
@@ -256,8 +441,8 @@ export function createSpeaker(canvas) {
   return {
     view(name) {
       model.setCut(name === 'cut' || name === 'leads');
-      azimuth = {front:0, body:0, cut:Math.PI/4, leads:.34}[name];
-      elevation = {front:1.5707,body:.43,cut:.18,leads:.08}[name];
+      azimuth = {front:0, body:0, cut:Math.PI/4, leads:.34, rear:.25}[name];
+      elevation = {front:1.5707,body:.43,cut:.18,leads:.08,rear:-1.14}[name];
       dirty = true;
     },
     render(stroke, zoom = 1) {
@@ -266,8 +451,8 @@ export function createSpeaker(canvas) {
         camera.updateProjectionMatrix();
         dirty = true;
       }
-      const width = Math.round(canvas.clientWidth * Math.min(devicePixelRatio,2));
-      const height = Math.round(canvas.clientHeight * Math.min(devicePixelRatio,2));
+      const width = Math.round(canvas.clientWidth * T.MathUtils.clamp(devicePixelRatio,1.5,2));
+      const height = Math.round(canvas.clientHeight * T.MathUtils.clamp(devicePixelRatio,1.5,2));
       if (!width || !height) return;
       if (canvas.width!==width || canvas.height!==height) {
         renderer.setSize(width,height,false);
@@ -276,8 +461,8 @@ export function createSpeaker(canvas) {
         dirty=true;
       }
       if (!dirty && Math.abs(lastStroke-stroke)<.025) return;
-      const radius = (641 + 42*Math.sin(elevation)) / Math.min(1,camera.aspect);
-      const focus = 20*Math.cos(elevation);
+      const radius = (610 + 72*Math.abs(Math.sin(elevation))) / Math.min(1,camera.aspect);
+      const focus = 12*Math.cos(elevation);
       camera.position.setFromSphericalCoords(radius,Math.PI/2-elevation,azimuth);
       camera.position.y += focus;
       camera.lookAt(0,focus,0);
