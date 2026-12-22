@@ -29,9 +29,12 @@
       <main>
         <section class="hero">
           <div class="hero-copy-block">
+            <div class="intro">
             <p class="eyebrow"><span class="eyebrow-line"></span>Студия автозвука</p>
-            <h1>Бас под<br><span>контролем.</span></h1>
-            <p class="hero-copy">Настрой бас под свой сабвуфер и сравни звук до и после.</p>
+            <h1>Настрой<br><span>свой бас</span></h1>
+            <p class="hero-copy">Выбери полосу и сравни звучание до и после обработки.</p>
+            </div>
+            <img class="hero-speaker" src="./sundown-angle.png" alt="Sundown Audio SA-12 v.2">
             <div class="hero-chips">
               <span>MP3 · WAV · M4A · FLAC</span>
               <span>Обработка на устройстве</span>
@@ -72,7 +75,7 @@
 
         <details class="excursion-panel" id="excursion">
           <summary class="setting-heading tone-heading">
-            <div><h3>Ход диффузора</h3><p>Визуализация баса из трека или генератора</p></div>
+            <div><h3>Ход диффузора</h3><p>3D · Поверни модель мышью или пальцем</p></div>
             <span class="disclosure-icon" aria-hidden="true"></span>
           </summary>
           <div class="excursion-stage">
@@ -85,12 +88,12 @@
           <div class="tool-row excursion-actions">
             <div class="tool-row" role="group" aria-label="Вид сабвуфера">
               <button class="tool-button" type="button" data-speaker-view="body" aria-pressed="true">Под углом</button>
-              <button class="tool-button" type="button" data-speaker-view="cut" aria-pressed="false">Разрез</button>
+              <button class="tool-button" type="button" data-speaker-view="cut" aria-pressed="false">В разрезе</button>
               <button class="tool-button" type="button" data-speaker-view="front" aria-pressed="false">Спереди</button>
             </div>
-            <button class="tool-button" id="excursion-demo" type="button" aria-pressed="false">Показать ход</button>
+            <button class="tool-button" id="excursion-demo" type="button" aria-pressed="false">Демо</button>
           </div>
-          <p class="extra-help">Движение замедлено для наглядности. Амплитуда на экране условная.</p>
+          <p class="extra-help">Движение замедлено. Модель и амплитуда хода приблизительные.</p>
         </details>
 
         <details class="tone-generator" id="tone-generator">

@@ -33,12 +33,12 @@ $classes = Join-Path $build 'classes'
 New-Item -ItemType Directory -Force $vendor, $drawable, $classes | Out-Null
 $siteFiles = @(
     'index.html', 'styles.css', 'app.js', 'audio-worker.js', 'excursion.js',
-    'playback.js', 'microphone.js', 'favicon.svg', 'manifest.json', 'icon-192.png', 'icon-512.png', 'subwoofer.webp'
+    'playback.js', 'microphone.js', 'favicon.svg', 'manifest.json', 'icon-192.png', 'icon-512.png', 'sundown-angle.png', 'speaker.js'
 )
 foreach ($file in $siteFiles) {
     Copy-Item -LiteralPath (Join-Path $project $file) -Destination $siteAssets
 }
-foreach ($file in @('lame.min.js', 'lamejs-LICENSE.txt')) {
+foreach ($file in @('three.js', 'three-LICENSE.txt', 'lame.min.js', 'lamejs-LICENSE.txt')) {
     Copy-Item -LiteralPath (Join-Path $project "vendor/$file") -Destination $vendor
 }
 Copy-Item -LiteralPath (Join-Path $project 'icon-192.png') -Destination (Join-Path $drawable 'app_icon.png')

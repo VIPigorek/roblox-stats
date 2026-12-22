@@ -46,7 +46,9 @@ public final class MainActivity extends Activity {
         Map.entry("favicon.svg", "image/svg+xml"),
         Map.entry("icon-192.png", "image/png"),
         Map.entry("icon-512.png", "image/png"),
-        Map.entry("subwoofer.webp", "image/webp"),
+        Map.entry("sundown-angle.png", "image/png"),
+        Map.entry("speaker.js", "text/javascript"),
+        Map.entry("vendor/three.js", "text/javascript"),
         Map.entry("manifest.json", "application/manifest+json")
     );
 

@@ -37,3 +37,5 @@ python3 -m http.server 8000
 ## MP3-кодировщик
 
 Для кодирования используется отдельная, неизменённая сборка `lamejs` 1.2.1 под LGPL-3.0. Уведомление и ссылка на лицензию находятся в `vendor/lamejs-LICENSE.txt`.
+
+Фото SA-12 v.2 для обложки взято из [каталога Sundown Audio](https://sundownaudio.com/products/sundown-audio-sa-series-v-2-12-1000w-car-audio-subwoofer-sub). Интерактивная модель построена на Three.js (MIT, vendor/three-LICENSE.txt). Требуется WebGL 2. Геометрия приблизительная.
