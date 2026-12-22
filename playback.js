@@ -119,7 +119,7 @@ export class Playback {
   }
 
   update(track) {
-    const { play, seek, time, compare } = track.player;
+    const { play, seek, compare } = track.player;
     const playing = this.active === track && this.branches.length > 0;
     const loading = this.active === track && this.loading;
     play.textContent = loading ? 'Отмена' : playing ? 'Пауза' : 'Играть';

@@ -1,5 +1,6 @@
 import { Playback, SAMPLE_RATE, analyserPower, db, decodeAudio, mp3Offset, stereoChannels } from './playback.js';
 import { setupMicrophone } from './microphone.js';
+import { setupExcursion } from './excursion.js';
 
 (() => {
   'use strict';
@@ -39,7 +40,6 @@ import { setupMicrophone } from './microphone.js';
 
   const get = id => document.getElementById(id);
   const elements = {
-    boot: document.getElementById('boot-screen'),
     bandButtons: [...document.querySelectorAll('.band-option')],
     gain: document.getElementById('gain-control'),
     gainOutput: document.getElementById('gain-output'),
@@ -105,14 +105,26 @@ import { setupMicrophone } from './microphone.js';
     onFrame: (node, width) => drawSpectrum([{ nodes: [node], after: false }], width, 'Микрофон · низкие частоты', false),
     onStop: () => setSpectrumIdle()
   });
+  const excursion = setupExcursion(() => ({
+    hz: Number(elements.toneFrequencyRange.value),
+    playing: Boolean(tone.oscillator),
+    strength: Math.sqrt(Number(elements.toneVolumeRange.value) / 20)
+  }));
   const playback = new Playback({
     onFrame: (track, branches, width) => {
-      if (microphone.active) return;
       const overlay = spectrumCompare.getAttribute('aria-pressed') === 'true' && Boolean(track.outputBlob);
       const visible = overlay ? branches : branches.filter(branch => branch.after === track.after);
-      drawSpectrum(visible, width, `${track.after ? 'После' : 'До'} · ${track.file.name}`, overlay);
+      if (!microphone.active) drawSpectrum(visible, width, `${track.after ? 'После' : 'До'} · ${track.file.name}`, overlay);
+      if (excursion.active) {
+        const nodes = visible.find(branch => branch.after === track.after)?.nodes;
+        if (microphone.active) nodes?.forEach(({ analyser, bins }) => analyser.getFloatFrequencyData(bins));
+        excursion.update(nodes, width, track.after);
+      }
     },
-    onIdle: () => { if (!microphone.active) setSpectrumIdle(); },
+    onIdle: () => {
+      excursion.idle();
+      if (!microphone.active) setSpectrumIdle();
+    },
     onError: error => notify(`Не удалось воспроизвести трек: ${error.message}`)
   });
 
@@ -124,18 +136,6 @@ import { setupMicrophone } from './microphone.js';
   function writeStorage(key, value) {
     try { localStorage.setItem(key, JSON.stringify(value)); }
     catch { /* The app remains usable when storage is disabled. */ }
-  }
-
-  function showBootScreen() {
-    if (!elements.boot || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-    elements.boot.hidden = false;
-    window.setTimeout(() => {
-      elements.boot.classList.add('is-leaving');
-      window.setTimeout(() => {
-        elements.boot.hidden = true;
-        elements.boot.classList.remove('is-leaving');
-      }, 600);
-    }, 850);
   }
 
   function notify(message) {
@@ -312,7 +312,7 @@ import { setupMicrophone } from './microphone.js';
 
   function setSpectrumIdle() {
     elements.spectrum.dataset.playing = 'false';
-    elements.spectrumStatus.textContent = 'Запусти трек — столбики покажут активные герцы';
+    elements.spectrumStatus.textContent = 'Включи трек для живого спектра';
     spectrumLegend.hidden = true;
     elements.spectrumColumns.forEach(column => {
       column.querySelector('i').style.height = '5%';
@@ -968,7 +968,7 @@ import { setupMicrophone } from './microphone.js';
     document.documentElement.dataset.theme = light ? 'light' : 'dark';
     themeToggle.textContent = light ? 'Тёмная тема' : 'Светлая тема';
     themeToggle.setAttribute('aria-pressed', String(light));
-    document.querySelector('[name="theme-color"]').content = light ? '#f3f5ef' : '#0a0d0b';
+    document.querySelector('[name="theme-color"]').content = light ? '#f0f3ea' : '#101210';
     writeStorage(THEME_KEY, theme);
   }
   themeToggle.addEventListener('click', () => {
@@ -1005,5 +1005,4 @@ import { setupMicrophone } from './microphone.js';
   applySettings({ ...saved, ...shared });
   renderHistory();
   updateControls();
-  showBootScreen();
 })();

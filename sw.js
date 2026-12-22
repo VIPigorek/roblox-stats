@@ -2,12 +2,12 @@
 
 const ROOT = new URL(self.registration.scope);
 const CACHE_PREFIX = `low-end-lab:${ROOT.pathname}:`;
-const CACHE = `${CACHE_PREFIX}1`;
+const CACHE = `${CACHE_PREFIX}2`;
 const INDEX = new URL('index.html', ROOT).href;
 const FILES = [
-  'index.html', 'styles.css', 'animations.css?v=1', 'app.js', 'audio-worker.js',
+  'index.html', 'styles.css', 'app.js', 'audio-worker.js', 'excursion.js',
   'playback.js', 'microphone.js', 'favicon.svg', 'manifest.json', 'icon-192.png',
-  'icon-512.png', 'vendor/lame.min.js'
+  'icon-512.png', 'subwoofer.webp', 'vendor/lame.min.js'
 ].map(file => new URL(file, ROOT).href);
 
 self.addEventListener('install', event => {

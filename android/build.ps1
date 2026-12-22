@@ -32,8 +32,8 @@ $drawable = Join-Path $res 'drawable-nodpi'
 $classes = Join-Path $build 'classes'
 New-Item -ItemType Directory -Force $vendor, $drawable, $classes | Out-Null
 $siteFiles = @(
-    'index.html', 'styles.css', 'animations.css', 'app.js', 'audio-worker.js',
-    'playback.js', 'microphone.js', 'favicon.svg', 'manifest.json', 'icon-192.png', 'icon-512.png'
+    'index.html', 'styles.css', 'app.js', 'audio-worker.js', 'excursion.js',
+    'playback.js', 'microphone.js', 'favicon.svg', 'manifest.json', 'icon-192.png', 'icon-512.png', 'subwoofer.webp'
 )
 foreach ($file in $siteFiles) {
     Copy-Item -LiteralPath (Join-Path $project $file) -Destination $siteAssets

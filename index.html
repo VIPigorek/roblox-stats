@@ -10,17 +10,9 @@
     <link rel="manifest" href="./manifest.json">
     <link rel="apple-touch-icon" href="./icon-192.png">
     <link rel="stylesheet" href="./styles.css">
-    <link rel="stylesheet" href="./animations.css?v=1">
     <script src="./app.js" type="module"></script>
   </head>
   <body>
-    <div class="boot-screen" id="boot-screen" role="status" aria-label="Загрузка LOW END LAB" hidden>
-      <div class="boot-mark" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div>
-      <p class="boot-name">LOW END <b>LAB</b></p>
-      <p class="boot-caption">Готовим студию автозвука</p>
-      <div class="boot-progress" aria-hidden="true"><span></span></div>
-    </div>
-
     <div class="app-shell">
       <header class="topbar">
         <a class="brand" href="./" aria-label="LOW END LAB — главная">
@@ -28,7 +20,7 @@
           <span class="brand-wordmark">LOW END <b>LAB</b></span>
         </a>
         <div class="topbar-actions">
-          <div class="privacy-pill"><span class="live-dot" aria-hidden="true"></span>Обработка на устройстве</div>
+          <a class="header-link" id="android-download" href="https://github.com/VIPigorek/roblox-stats/releases/latest/download/LOW-END-LAB.apk">APK <span aria-hidden="true">↓</span><span class="sr-only"> для Android</span></a>
           <button class="tool-button" id="install-app" type="button" hidden>Установить</button>
           <button class="tool-button" id="theme-toggle" type="button" aria-pressed="false">Светлая тема</button>
         </div>
@@ -37,19 +29,18 @@
       <main>
         <section class="hero">
           <div class="hero-copy-block">
-            <p class="eyebrow"><span class="eyebrow-line"></span>CAR AUDIO · BASS PROCESSOR</p>
-            <h1>Почувствуй<br><span>низкие частоты.</span></h1>
-            <p class="hero-copy">Подготовь треки для сабвуфера. Выбери рабочую полосу, сравни звук до и после и скачай MP3.</p>
+            <p class="eyebrow"><span class="eyebrow-line"></span>Студия автозвука</p>
+            <h1>Бас под<br><span>контролем.</span></h1>
+            <p class="hero-copy">Настрой бас под свой сабвуфер и сравни звук до и после.</p>
             <div class="hero-chips">
               <span>MP3 · WAV · M4A · FLAC</span>
-              <span>20–100 Гц</span>
-              <span>MP3 до 320 кбит/с</span>
+              <span>Обработка на устройстве</span>
             </div>
           </div>
           <div class="hero-visual">
             <div class="visual-grid" aria-hidden="true"></div>
             <div class="spectrum-heading">
-              <span class="spectrum-title">BASS SPECTRUM</span>
+              <h2 class="spectrum-title">Спектр баса</h2>
               <span class="spectrum-live"><i></i> LIVE</span>
             </div>
             <div class="spectrum-display" id="spectrum-display" role="img" aria-label="Низкочастотный спектр. Включи воспроизведение трека, чтобы увидеть активные частоты.">
@@ -70,31 +61,46 @@
               </div>
               <div class="spectrum-axis"><span>Hz</span><span>НИЗКИЕ ЧАСТОТЫ →</span></div>
             </div>
-            <div class="spectrum-status" id="spectrum-status" role="status" aria-live="polite">Запусти трек — столбики покажут активные герцы</div>
+            <div class="spectrum-status" id="spectrum-status" role="status" aria-live="polite">Включи трек для живого спектра</div>
             <div class="spectrum-controls">
               <button class="tool-button" id="spectrum-compare" type="button" aria-pressed="true">Сравнение спектров</button>
+              <button class="tool-button" id="excursion-open" type="button" aria-controls="excursion">Ход диффузора</button>
               <span class="spectrum-legend" id="spectrum-legend" hidden><span>До</span><span>После</span></span>
             </div>
           </div>
         </section>
 
-        <section class="processor" aria-labelledby="processor-title">
-          <div class="section-heading">
-            <div>
-              <p class="section-kicker">ТВОЯ ЗВУКОВАЯ ЦЕПЬ <span>— 01</span></p>
-              <h2 id="processor-title">Обработчик треков</h2>
+        <details class="excursion-panel" id="excursion">
+          <summary class="setting-heading tone-heading">
+            <div><h3>Ход диффузора</h3><p>Визуализация баса из трека или генератора</p></div>
+            <span class="disclosure-icon" aria-hidden="true"></span>
+          </summary>
+          <div class="excursion-stage">
+            <canvas id="excursion-canvas" width="560" height="300" role="img" aria-label="Модель диффузора сабвуфера"></canvas>
+            <div class="excursion-meter">
+              <output id="excursion-hz">—</output>
+              <span id="excursion-source">Ожидание сигнала</span>
             </div>
-            <span class="format-badge">MP3 · 320 KBPS</span>
           </div>
-
-          <section class="tone-generator" aria-labelledby="tone-title">
-            <div class="setting-heading">
-              <span class="setting-index">T</span>
-              <div>
-                <h3 id="tone-title">Тональный генератор</h3>
-                <p>Меняй частоту по 1 Гц и слушай отклик сабвуфера и порта.</p>
-              </div>
+          <div class="tool-row excursion-actions">
+            <div class="tool-row" role="group" aria-label="Вид сабвуфера">
+              <button class="tool-button" type="button" data-speaker-view="body" aria-pressed="true">Под углом</button>
+              <button class="tool-button" type="button" data-speaker-view="cut" aria-pressed="false">Разрез</button>
+              <button class="tool-button" type="button" data-speaker-view="front" aria-pressed="false">Спереди</button>
             </div>
+            <button class="tool-button" id="excursion-demo" type="button" aria-pressed="false">Показать ход</button>
+          </div>
+          <p class="extra-help">Движение замедлено для наглядности. Амплитуда на экране условная.</p>
+        </details>
+
+        <details class="tone-generator" id="tone-generator">
+            <summary class="setting-heading tone-heading">
+              <div>
+                <h3 id="tone-title">Генератор тона и замер</h3>
+                <p>20–60 Гц · отклик короба и микрофон</p>
+              </div>
+              <span class="disclosure-icon" aria-hidden="true"></span>
+            </summary>
             <div class="tone-control-row">
               <button class="tone-step" id="tone-step-down" type="button" aria-label="Уменьшить частоту на 1 герц">−1</button>
               <div class="tone-readout"><output id="tone-frequency" for="tone-frequency-range">34</output><span>Hz</span></div>
@@ -129,8 +135,15 @@
                 <ol class="response-points" id="mic-points" aria-label="Замеренные точки АЧХ"></ol>
               </div>
             </div>
-          </section>
+        </details>
 
+        <section class="processor" aria-labelledby="processor-title">
+          <div class="section-heading">
+            <h2 id="processor-title">Обработчик треков</h2>
+            <span class="format-badge">MP3 · 320 KBPS</span>
+          </div>
+          <div class="workspace-grid">
+          <div class="workspace-settings">
           <div class="preset-row tool-row" role="group" aria-label="Пресеты баса">
             <button type="button" class="tool-button" data-preset="light">Лёгкий бас</button>
             <button type="button" class="tool-button" data-preset="medium">Средний бас</button>
@@ -140,7 +153,7 @@
           <input class="share-url" id="share-url" type="url" aria-label="Ссылка на текущие настройки" readonly hidden>
           <div class="settings-grid">
             <div class="setting-card range-setting">
-              <div class="setting-heading"><span class="setting-index">A</span><div><h3>Полоса обработки</h3><p>Подбирается по частоте настройки короба</p></div></div>
+              <div class="setting-heading"><div><h3>Полоса обработки</h3><p>Подбери по частоте настройки короба</p></div></div>
               <div class="band-options" role="group" aria-label="Выбрать диапазон частот">
                 <button class="band-option" type="button" data-band="23-26" aria-pressed="false"><span>23–26 <small>Hz</small></span><small class="band-note">центр 24.5 Hz</small></button>
                 <button class="band-option" type="button" data-band="26-29" aria-pressed="false"><span>26–29 <small>Hz</small></span><small class="band-note">центр 27.5 Hz</small></button>
@@ -172,8 +185,8 @@
             </div>
 
             <div class="setting-card gain-setting">
-              <div class="setting-heading"><span class="setting-index">B</span><div><h3>Усиление баса</h3><p>Уровень подъёма выбранной полосы</p></div></div>
-              <div class="gain-value"><strong id="gain-output">+6</strong><span>dB</span><span class="gain-reference">по примеру</span></div>
+              <div class="setting-heading"><div><h3>Усиление баса</h3><p>Подъём выбранной полосы</p></div></div>
+              <div class="gain-value"><strong id="gain-output">+6</strong><span>дБ</span></div>
               <label class="sr-only" for="gain-control">Усиление баса в децибелах</label>
               <input id="gain-control" class="gain-control" type="range" min="0" max="12" step="1" value="6">
               <div class="range-scale"><span>0 dB</span><span>+12 dB</span></div>
@@ -193,7 +206,7 @@
           </div>
 
           <div class="setting-card export-setting">
-            <div class="setting-heading"><span class="setting-index">C</span><div><h3>Настройки скачивания</h3><p>Битрейт MP3 для новых обработанных треков</p></div></div>
+            <div class="setting-heading"><div><h3>Экспорт MP3</h3><p>Качество готового файла</p></div></div>
             <label class="sr-only" for="bitrate-select">Битрейт выходного MP3</label>
             <select id="bitrate-select" class="bitrate-select">
               <option value="320" selected>320 kbps · максимальное качество</option>
@@ -202,7 +215,9 @@
               <option value="128">128 kbps · компактный файл</option>
             </select>
           </div>
+          </div>
 
+          <div class="workspace-files">
           <label class="dropzone" id="dropzone" for="file-input">
             <input id="file-input" class="sr-only" type="file" accept=".mp3,.wav,.m4a,.flac,audio/mpeg,audio/wav,audio/mp4,audio/flac" multiple>
             <span class="upload-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5M4.5 15.5v3A1.5 1.5 0 0 0 6 20h12a1.5 1.5 0 0 0 1.5-1.5v-3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
@@ -214,7 +229,7 @@
 
           <div class="queue" id="queue" hidden>
             <div class="queue-heading">
-              <div><p class="section-kicker">ОЧЕРЕДЬ ОБРАБОТКИ</p><h3><span id="track-count">0</span> <span id="track-word">треков</span></h3><p class="queue-size" id="queue-size"></p></div>
+              <div><h3><span id="track-count">0</span> <span id="track-word">треков</span></h3><p class="queue-size" id="queue-size"></p></div>
               <div class="queue-actions">
                 <button class="download-archive" id="download-archive" type="button" hidden>↓ Скачать ZIP</button>
                 <button class="tool-button" id="download-separate" type="button" hidden>↓ Скачать всё по одному</button>
@@ -223,22 +238,22 @@
             </div>
             <div class="track-list" id="track-list"></div>
           </div>
+          <div class="process-footer">
+            <p class="safety-note"><span aria-hidden="true">◈</span> Лимитер защищает от цифрового клиппинга</p>
+            <button class="process-button" id="process-all" type="button" disabled><span class="process-button-icon" aria-hidden="true">▶</span><span>Обработать MP3</span><span class="button-arrow" aria-hidden="true">↗</span></button>
+          </div>
+          </div>
+          </div>
           <details class="session-history">
             <summary>История обработок</summary>
             <p class="extra-help" id="history-empty">Здесь появятся настройки обработанных треков.</p>
             <ol id="session-list"></ol>
           </details>
-
-          <div class="process-footer">
-            <p class="safety-note"><span aria-hidden="true">◈</span> Лимитер защищает от цифрового клиппинга</p>
-            <button class="process-button" id="process-all" type="button" disabled><span class="process-button-icon" aria-hidden="true">▶</span><span>Обработать MP3</span><span class="button-arrow" aria-hidden="true">↗</span></button>
-          </div>
         </section>
       </main>
 
       <footer class="site-footer">
         <span>LOW END LAB <i>·</i> для аккуратной настройки автозвука</span>
-        <a id="android-download" href="https://github.com/VIPigorek/roblox-stats/releases/latest/download/LOW-END-LAB.apk">Скачать APK для Android</a>
         <span>Используй только аудио, на обработку которого у тебя есть права.</span>
         <span class="encoder-credit">MP3 encoder: <a href="https://github.com/zhuker/lamejs" target="_blank" rel="noopener noreferrer">lamejs 1.2.1</a> · LGPL-3.0</span>
       </footer>

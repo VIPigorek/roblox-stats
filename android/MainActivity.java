@@ -37,15 +37,16 @@ public final class MainActivity extends Activity {
     private static final Map<String, String> ASSETS = Map.ofEntries(
         Map.entry("index.html", "text/html"),
         Map.entry("styles.css", "text/css"),
-        Map.entry("animations.css", "text/css"),
         Map.entry("app.js", "text/javascript"),
         Map.entry("playback.js", "text/javascript"),
         Map.entry("microphone.js", "text/javascript"),
+        Map.entry("excursion.js", "text/javascript"),
         Map.entry("audio-worker.js", "text/javascript"),
         Map.entry("vendor/lame.min.js", "text/javascript"),
         Map.entry("favicon.svg", "image/svg+xml"),
         Map.entry("icon-192.png", "image/png"),
         Map.entry("icon-512.png", "image/png"),
+        Map.entry("subwoofer.webp", "image/webp"),
         Map.entry("manifest.json", "application/manifest+json")
     );
 
