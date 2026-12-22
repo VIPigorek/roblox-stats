@@ -12,22 +12,17 @@ function createModel() {
   const moving = new T.Group();
   assembly.add(moving);
   const rings = [];
+  const sections = new T.Group();
+  const movingSections = new T.Group();
+  assembly.add(sections);
+  moving.add(movingSections);
+  sections.visible = movingSections.visible = false;
   const suspension = [];
   const ribs = [];
   const steel = finish(0xaaaeb5, .25, .75);
   const casting = finish(0x292a30, .43, .46);
   const rubber = finish(0x19191c, .69);
   const paper = finish(0x232226, .83);
-  const grain = new Uint8Array(256 * 256);
-  for (let i = 0; i < grain.length; i++) grain[i] = Math.random() * 255;
-  const texture = new T.DataTexture(grain, 256, 256, T.RedFormat);
-  texture.wrapS = texture.wrapT = T.RepeatWrapping;
-  texture.repeat.set(6, 1);
-  texture.needsUpdate = true;
-  paper.bumpMap = texture;
-  paper.bumpScale = .32;
-  casting.bumpMap = texture;
-  casting.bumpScale = .12;
   const black = finish(0x080809, .68);
   const copper = finish(0xc6672a, .32, .55);
   const fabric = finish(0xc38942, .78);
@@ -44,6 +39,13 @@ function createModel() {
   function lathe(profile, material, parent, flex) {
     const points = profile.map(([r, y]) => new T.Vector2(r, y));
     const geometry = new T.LatheGeometry(points, segments, Math.PI / 2);
+    // Close both exposed radial faces so the cut shows solid material.
+    if (points[0].equals(points.at(-1))) {
+      const face = new T.ShapeGeometry(new T.Shape(points.slice(0, -1)));
+      const group = parent === moving ? movingSections : sections;
+      mesh(face, material, group);
+      mesh(face, material, group).rotation.y = -Math.PI / 2;
+    }
     if (flex) {
       const positions = geometry.attributes.position.clone();
       for (let i = 0; i < positions.count; i++) {
@@ -66,19 +68,20 @@ function createModel() {
 
   // Ferrite stack, vented pole, top plate, cooling gap and rubber boot.
   band(13, 82, -96, -86, steel, assembly, 2);
-  band(13, 31, -87, -12, steel);
-  band(43, 87, -86, -39, casting);
-  band(86, 90, -87, -38, rubber, assembly, 2);
-  band(41, 83, -39, -29, steel);
-  band(41, 70, -29, -26, black);
-  band(49, 68, -26, -19, casting);
-  band(53, 78, -19, -13, steel);
-  band(54, 80, -13, -9, casting);
-  band(73, 86, -9, -3, casting);
-  band(77, 86, -3, 5, casting);
+  // Keep the mating faces apart even when viewed inside the cutaway.
+  band(13, 31, -85.9, -12, steel);
+  band(43, 86, -85.9, -39, casting);
+  band(86.1, 90, -87, -38, rubber, assembly, 2);
+  band(41, 83, -38.9, -29, steel);
+  band(41, 70, -28.9, -26, black);
+  band(49, 68, -25.9, -19, casting);
+  band(53, 78, -18.9, -13, steel);
+  band(54, 80, -12.9, -9, casting);
+  band(73, 86, -8.9, -3, casting);
+  band(77, 86, -2.9, 5, casting);
   band(138, 152, 59, 67, casting);
-  band(133, 153, 67, 74, rubber, assembly, 2);
-  band(150, 152, 61, 62, black);
+  band(133, 153, 67.1, 74, rubber, assembly, 2);
+  band(152.1, 152.5, 61, 62, black);
 
   const shape = new T.Shape();
   shape.moveTo(75, -3);
@@ -110,9 +113,8 @@ function createModel() {
     }
   }
 
-  band(33, 34, -66, 19, winding, moving);
-  band(34, 36, -65, -12, copper, moving);
-  for (let i = 0; i < 32; i++) band(36, 36.3, -64+i*1.6, -63.6+i*1.6, winding, moving);
+  band(33, 34, -66, 15, winding, moving);
+  band(34.1, 36, -65, -12, copper, moving);
   const spider = Array.from({length: 65}, (_, i) => {
     const t = i / 64;
     return [34 + 44*t, 4 + 2.2*Math.sin(turn*5*t), 1-t];
@@ -125,8 +127,8 @@ function createModel() {
     return [120 - 16*Math.cos(a), 73 + 17*Math.sin(a), (1+Math.cos(a))/2];
   });
   lathe(roll, rubber, assembly, true);
-  band(99, 104, 71, 74.4, black, moving);
-  band(101, 102, 74.4, 74.8, casting, moving);
+  band(101, 104, 74.1, 74.5, black, moving);
+  band(101, 102, 74.6, 75, casting, moving);
   const cap = Array.from({length: 30}, (_, i) => {
     const t = i / 29;
     return [59*t, 65 - 32*t*t];
@@ -152,6 +154,7 @@ function createModel() {
   return {
     assembly,
     setCut(cut) {
+      sections.visible = movingSections.visible = cut;
       logo.visible = !cut;
       for (const part of rings) {
         const count = part.geometry.index.count;
@@ -171,7 +174,7 @@ function createModel() {
 export function createSpeaker(canvas) {
   const renderer = new T.WebGLRenderer({canvas, alpha:true, antialias:true});
   const scene = new T.Scene();
-  const camera = new T.PerspectiveCamera(32,1,1,1600);
+  const camera = new T.PerspectiveCamera(32,1,300,1600);
   const model = createModel();
   scene.add(model.assembly);
   scene.add(new T.HemisphereLight(0xfffaff,0x9996a3,1.35));

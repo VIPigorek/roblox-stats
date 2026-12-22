@@ -2,7 +2,7 @@
 
 const ROOT = new URL(self.registration.scope);
 const CACHE_PREFIX = `low-end-lab:${ROOT.pathname}:`;
-const CACHE = `${CACHE_PREFIX}3`;
+const CACHE = `${CACHE_PREFIX}4`;
 const INDEX = new URL('index.html', ROOT).href;
 const FILES = [
   'index.html', 'styles.css', 'app.js', 'audio-worker.js', 'excursion.js',
