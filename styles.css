@@ -158,6 +158,13 @@ h1 span { color: #c8f76a; }
 .format-badge { flex: 0 0 auto; padding: 7px 8px; border: 1px solid var(--line); background: var(--raised); border-radius: 7px; color: var(--accent); font: 10px/1.2 var(--mono); }
 .workspace-grid { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 18px; }
 .workspace-files { min-width: 0; }
+#graph-hint { flex-basis: 100%; color: #c0c9bb; font-size: 12px; line-height: 1.4; }
+#low-graph[aria-pressed="true"]::before { content: "✓"; }
+.fine-tune { margin-top: 10px; }
+.fine-tune summary { cursor: pointer; font-weight: 650; }
+.fine-tune .extra-control { margin: 14px 0; padding-top: 12px; border-top: 1px solid var(--line); }
+.fine-range { min-height: 26px; }
+#session-list button { margin-top: 5px; min-height: 34px; }
 .preset-row { margin-bottom: 11px; }
 .preset-row .tool-button { min-height: 38px; }
 #share-settings { background: transparent; color: var(--muted); }

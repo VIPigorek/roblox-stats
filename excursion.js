@@ -5,6 +5,17 @@ export function setupExcursion(toneSignal) {
   const panel = document.getElementById('excursion');
   const canvas = document.getElementById('excursion-canvas');
   let speaker;
+  const quality = document.getElementById('low-graph');
+  const graphKey = 'low-end-lab.lowGraph';
+  let low = false;
+  try { low = localStorage.getItem(graphKey) === '1'; } catch {}
+  quality.setAttribute('aria-pressed', String(low));
+  quality.addEventListener('click', () => {
+    low = !low;
+    quality.setAttribute('aria-pressed', String(low));
+    try { localStorage.setItem(graphKey, low ? '1' : '0'); } catch {}
+    speaker?.quality(low);
+  });
   const meter = document.getElementById('excursion-hz');
   const source = document.getElementById('excursion-source');
   const demo = document.getElementById('excursion-demo');
@@ -17,6 +28,14 @@ export function setupExcursion(toneSignal) {
   let phase = 0;
   let amplitude = 0;
   let lastTime = 0;
+  let visible = true;
+  if ('IntersectionObserver' in window) {
+    new IntersectionObserver(([entry]) => {
+      visible = entry.isIntersecting;
+      cancelAnimationFrame(animation);
+      if (visible && panel.open && speaker) animation = requestAnimationFrame(draw);
+    }).observe(canvas);
+  }
   let previousText;
   const hold = document.getElementById('hold-motion');
   const slow = document.getElementById('slow-motion');
@@ -39,7 +58,11 @@ export function setupExcursion(toneSignal) {
   });
 
   function draw(time) {
-    if (!panel.open || !speaker) return;
+    if (!panel.open || !speaker || !visible) return;
+    if (low && time - lastTime < 1000 / 30 - .5) {
+      animation = requestAnimationFrame(draw);
+      return;
+    }
     const tone = toneSignal();
     const signal = demoEnabled ? { hz: tone.hz, strength: 0.78, title: 'Демонстрация' }
       : trackSignal || (tone.playing ? { ...tone, title: 'Генератор' } : null);
@@ -68,7 +91,8 @@ export function setupExcursion(toneSignal) {
       try {
         const { createSpeaker } = await import('./speaker.js');
         if (!panel.open) return;
-        speaker ||= createSpeaker(canvas);
+        speaker ||= createSpeaker(canvas, low);
+        cancelAnimationFrame(animation);
         speaker.view(view);
         animation = requestAnimationFrame(draw);
       } catch (error) {

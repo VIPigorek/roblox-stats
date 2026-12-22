@@ -77,6 +77,8 @@ import { setupExcursion } from './excursion.js';
   const customBand = get('custom-band');
   const bandLow = get('band-low');
   const bandHigh = get('band-high');
+  const fine = [...document.querySelectorAll('.fine-range')];
+  const defaults = Object.fromEntries(fine.map(input => [input.id, Number(input.defaultValue)]));
   const monoBass = get('mono-bass');
   const retuneBass = get('retune-bass');
   const retuneMode = get('retune-mode');
@@ -170,6 +172,8 @@ import { setupExcursion } from './excursion.js';
     elements.queue.hidden = !hasTracks;
     elements.trackCount.textContent = String(tracks.length);
     elements.trackWord.textContent = pluralizeTracks(tracks.length);
+    updateFineControls();
+    get('session-list').querySelectorAll('button').forEach(button => { button.disabled = processing; });
     elements.processAll.disabled = processing || downloading || !pending;
     elements.processAll.querySelector('span:nth-child(2)').textContent = processing
       ? 'Идёт обработка…'
@@ -190,7 +194,7 @@ import { setupExcursion } from './excursion.js';
     elements.attenuation.disabled = processing;
     elements.sustain.disabled = processing;
     elements.bitrate.disabled = processing;
-    for (const control of [customBand, bandLow, bandHigh, monoBass, retuneBass, retuneMode, ...presetButtons]) {
+    for (const control of [customBand, bandLow, bandHigh, monoBass, retuneBass, retuneMode, get('reset-fine'), ...presetButtons]) {
       control.disabled = processing;
     }
     elements.toneFrequencyRange.disabled = processing;
@@ -658,6 +662,7 @@ import { setupExcursion } from './excursion.js';
   function settingsFromControls() {
     const { low, high } = selectedBand;
     return {
+      ...Object.fromEntries(fine.map(input => [input.id, Number(input.value)])),
       band: getBandId(selectedBand), custom: isCustom, low, high,
       center: (low + high) / 2,
       gain: Number(elements.gain.value),
@@ -669,7 +674,24 @@ import { setupExcursion } from './excursion.js';
     };
   }
 
+  function updateFineControls() {
+    const disabled = {
+      synth: !retuneBass.checked, attack: !retuneBass.checked, release: !retuneBass.checked,
+      remove: !retuneBass.checked || retuneMode.value !== 'replace',
+      monoHz: !monoBass.checked, wet: Number(elements.sustain.value) === 0
+    };
+    for (const input of fine) {
+      input.disabled = processing || Boolean(disabled[input.id]);
+      let label = input.value + ' ' + input.dataset.unit;
+      if (input.id === 'subsonic' && input.value === '0') label = 'Выкл.';
+      if (input.id === 'monoHz' && input.value === '0') label = 'Авто';
+      get(input.id + '-value').value = label;
+      input.setAttribute('aria-valuetext', label);
+    }
+  }
+
   function saveSettings() {
+    updateFineControls();
     elements.gainOutput.textContent = `+${elements.gain.value}`;
     const attenuation = Number(elements.attenuation.value);
     elements.attenuationOutput.value = `${attenuation ? `−${attenuation}` : '0'} dB`;
@@ -701,6 +723,9 @@ import { setupExcursion } from './excursion.js';
 
   function applySettings(values) {
     const current = settingsFromControls();
+    for (const input of fine) {
+      input.value = bounded(values[input.id], current[input.id], +input.min, +input.max, +input.step);
+    }
     const band = bandFromId(values.band);
     if (band) {
       const standard = processingBands.some(item => getBandId(item) === getBandId(band));
@@ -733,7 +758,7 @@ import { setupExcursion } from './excursion.js';
     const url = new URL(window.LowEndAndroid ? 'https://vipigorek.github.io/roblox-stats/' : location.href);
     url.search = '';
     url.hash = '';
-    for (const key of ['band', 'custom', 'gain', 'attenuation', 'sustainMs', 'bitrate', 'mono', 'retune']) {
+    for (const key of ['band', 'custom', 'gain', 'attenuation', 'sustainMs', 'bitrate', 'mono', 'retune', ...Object.keys(defaults)]) {
       const value = settings[key];
       url.searchParams.set(key, typeof value === 'boolean' ? Number(value) : value);
     }
@@ -752,7 +777,9 @@ import { setupExcursion } from './excursion.js';
   function settingsDescription(settings) {
     const bass = settings.mono ? ' · моно-низ' : '';
     const retune = settings.retune ? ` · перенастройка (${settings.retune === 'replace' ? 'замена' : 'подмешивание'})` : '';
-    return `${settings.band.replace('-', '–')} Гц · +${settings.gain} дБ · вне полосы −${settings.attenuation} дБ · хвост ${settings.sustainMs} мс · ${settings.bitrate} кбит/с${bass}${retune}`;
+    const extra = fine.filter(input => settings[input.id] != null && settings[input.id] !== defaults[input.id])
+      .map(input => ' · ' + input.labels[0].textContent + ' ' + settings[input.id] + ' ' + input.dataset.unit).join('');
+    return `${settings.band.replace('-', '–')} Гц · +${settings.gain} дБ · вне полосы −${settings.attenuation} дБ · хвост ${settings.sustainMs} мс · ${settings.bitrate} кбит/с${bass}${retune}${extra}`;
   }
 
   function renderHistory() {
@@ -762,7 +789,17 @@ import { setupExcursion } from './excursion.js';
       title.textContent = entry.name;
       const details = document.createElement('span');
       details.textContent = `${new Date(entry.date).toLocaleString('ru-RU')} · ${settingsDescription(entry.settings)}`;
-      row.append(title, details);
+      const restore = document.createElement('button');
+      restore.type = 'button';
+      restore.className = 'tool-button';
+      restore.textContent = 'Применить настройки';
+      restore.disabled = processing;
+      restore.addEventListener('click', () => {
+        if (processing) return;
+        applySettings({ ...defaults, ...entry.settings });
+        notify('Настройки применены. Запусти обработку, чтобы услышать результат.');
+      });
+      row.append(title, details, restore);
       return row;
     });
     get('session-list').replaceChildren(...rows);
@@ -927,7 +964,8 @@ import { setupExcursion } from './excursion.js';
       tone.gain.gain.setTargetAtTime(volume / 100, tone.context.currentTime, 0.02);
     }
   });
-  for (const control of [elements.gain, elements.attenuation, elements.sustain]) {
+  get('reset-fine').addEventListener('click', () => { if (!processing) applySettings(defaults); });
+  for (const control of [...fine, elements.gain, elements.attenuation, elements.sustain]) {
     control.addEventListener('input', saveSettings);
   }
   for (const control of [elements.bitrate, monoBass, retuneBass, retuneMode]) {

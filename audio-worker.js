@@ -208,14 +208,14 @@ function makeTail(settings) {
   const low = filter('lowpass', settings.high * 1.3);
   return sample => {
     const bass = low(high(sample));
-    return 0.12 * (modes[0](bass) + modes[1](bass) + modes[2](bass));
+    return 0.12 * ((settings.wet ?? 100) / 100) * (modes[0](bass) + modes[1](bass) + modes[2](bass));
   };
 }
 
 function makeChannel(settings) {
   const low = filter('lowshelf', Math.max(12, settings.low * 0.5), 1, -settings.attenuation);
   const high = filter('highshelf', settings.high * 2, 1, -settings.attenuation);
-  const eq = filter('peak', settings.center, settings.center / (settings.high - settings.low), settings.gain);
+  const eq = filter('peak', settings.center, settings.center / (settings.high - settings.low) * 100 / (settings.width ?? 100), settings.gain);
   return sample => eq(high(low(sample)));
 }
 
@@ -230,7 +230,7 @@ function render(left, right, settings, sourceHz, notes) {
   let current = null;
   let previous = null;
   const fade = Math.round(RATE * .035);
-  const crossover = Math.max(100, settings.high * 1.5);
+  const crossover = settings.monoHz || Math.max(100, settings.high * 1.5);
   const sideHigh1 = filter('highpass', crossover);
   const sideHigh2 = filter('highpass', crossover);
   const midLow1 = filter('lowpass', crossover);
@@ -238,11 +238,15 @@ function render(left, right, settings, sourceHz, notes) {
   const midHigh1 = filter('highpass', crossover);
   const midHigh2 = filter('highpass', crossover);
   const step = 2 * Math.PI * settings.center / RATE;
-  const attack = Math.exp(-1 / (0.025 * RATE));
-  const release = Math.exp(-1 / (0.085 * RATE));
+  const attack = Math.exp(-1 / ((settings.attack ?? 25) / 1000 * RATE));
+  const release = Math.exp(-1 / ((settings.release ?? 85) / 1000 * RATE));
   const compressorAttack = Math.exp(-1 / (0.003 * RATE));
   const compressorRelease = Math.exp(-1 / (0.15 * RATE));
   const threshold = 10 ** (-3 / 20);
+  const removal = (settings.remove ?? 100) / 100;
+  const synthLevel = (settings.synth ?? 100) / 100;
+  const cutLeft = settings.subsonic ? filter('highpass', settings.subsonic) : null;
+  const cutRight = settings.subsonic ? filter('highpass', settings.subsonic) : null;
   let envelope = 0;
   let compression = 1;
   let peak = 0;
@@ -275,8 +279,8 @@ function render(left, right, settings, sourceHz, notes) {
         bassRight = weight * bassRight + (1 - weight) * (previous?.r(sourceRight) || 0);
       }
     }
-    let l = equalizeLeft(sourceLeft - bassLeft);
-    let r = equalizeRight(sourceRight - bassRight);
+    let l = equalizeLeft(sourceLeft - removal * bassLeft);
+    let r = equalizeRight(sourceRight - removal * bassRight);
     if (sourceHz) {
       // Detect both channels independently so opposing phases still drive the bass.
       const energy = notes ? (bassLeft ** 2 + bassRight ** 2) / 2
@@ -284,7 +288,7 @@ function render(left, right, settings, sourceHz, notes) {
       const speed = energy > envelope ? attack : release;
       envelope = speed * envelope + (1 - speed) * energy;
       const amplitude = Math.min(0.35, Math.max(0, Math.sqrt(2 * envelope) - 0.0015));
-      const bass = Math.sin(step * index) * amplitude;
+      const bass = Math.sin(step * index) * amplitude * synthLevel;
       l += bass;
       r += bass;
     }
@@ -298,6 +302,10 @@ function render(left, right, settings, sourceHz, notes) {
     }
     l += wet;
     r += wet;
+    if (cutLeft) {
+      l = cutLeft(l);
+      r = cutRight(r);
+    }
     const level = Math.max(Math.abs(l), Math.abs(r));
     const target = level > threshold ? (threshold / level) ** (11 / 12) : 1;
     const speed = target < compression ? compressorAttack : compressorRelease;

@@ -67,7 +67,9 @@
             <div class="spectrum-status" id="spectrum-status" role="status" aria-live="polite">Включи трек для живого спектра</div>
             <div class="spectrum-controls">
               <button class="tool-button" id="spectrum-compare" type="button" aria-pressed="true">Сравнение спектров</button>
+              <button class="tool-button" id="low-graph" type="button" aria-pressed="false" aria-describedby="graph-hint">Low Graph</button>
               <button class="tool-button" id="excursion-open" type="button" aria-controls="excursion">Ход диффузора</button>
+              <span id="graph-hint">Low Graph упрощает 3D для слабых устройств. Качество звука сохраняется.</span>
               <span class="spectrum-legend" id="spectrum-legend" hidden><span>До</span><span>После</span></span>
             </div>
           </div>
@@ -198,7 +200,7 @@
             </div>
 
             <div class="setting-card gain-setting">
-              <div class="setting-heading"><div><h3>Усиление баса</h3><p>Подъём выбранной полосы</p></div></div>
+              <div class="setting-heading"><div><h3>Усиление баса</h3><p>Прибавь, чтобы выделить выбранные частоты. Если бас гудит, убавь.</p></div></div>
               <div class="gain-value"><strong id="gain-output">+6</strong><span>дБ</span></div>
               <label class="sr-only" for="gain-control">Усиление баса в децибелах</label>
               <input id="gain-control" class="gain-control" type="range" min="0" max="12" step="1" value="6">
@@ -207,19 +209,64 @@
                 <div class="extra-control-heading"><label for="attenuation-control">Приглушение вне полосы</label><output id="attenuation-output" for="attenuation-control">0 dB</output></div>
                 <input id="attenuation-control" class="extra-range" type="range" min="0" max="12" step="1" value="0">
                 <div class="range-scale extra-scale"><span>0 dB</span><span>−12 dB</span></div>
-                <p class="extra-help">Плавно снижает уровни ниже и выше выбранного диапазона.</p>
+                <p class="extra-help">Сделает голос и другие частоты тише относительно баса. Оставь 0 дБ, если хочешь сохранить их громкость.</p>
               </div>
               <div class="extra-control sustain-control">
                 <div class="extra-control-heading"><label for="sustain-control">Затяг басового хвоста</label><output id="sustain-output" for="sustain-control">0 ms</output></div>
                 <input id="sustain-control" class="extra-range" type="range" min="0" max="500" step="25" value="0">
                 <div class="range-scale extra-scale"><span>0 ms · выкл.</span><span>500 ms</span></div>
-                <p class="extra-help">Добавляет мягкий низкочастотный хвост. По умолчанию выключен.</p>
+                <p class="extra-help">Чем больше значение, тем дольше бас звучит после удара. Для быстрого ритма попробуй 50–100 мс.</p>
               </div>
             </div>
           </div>
 
+          <details class="setting-card fine-tune">
+            <summary>Точная настройка баса</summary>
+            <p class="extra-help">Меняй по одному параметру, нажимай «Обработать заново» и сравнивай до и после кнопкой А/Б. Серые ползунки включатся вместе с соответствующим эффектом.</p>
+            <div class="extra-control">
+              <div class="extra-control-heading"><label for="subsonic">Срез снизу</label><output id="subsonic-value" for="subsonic"></output></div>
+              <input type="range" class="fine-range" id="subsonic" min="0" max="35" step="1" value="0" data-unit="Гц" aria-describedby="subsonic-help">
+              <p class="extra-help" id="subsonic-help">Убирает самый глубокий гул. Начни с 20 Гц. Держи срез ниже выбранной полосы, чтобы сохранить нужный бас.</p>
+            </div>
+            <div class="extra-control">
+              <div class="extra-control-heading"><label for="width">Ширина усиления</label><output id="width-value" for="width"></output></div>
+              <input type="range" class="fine-range" id="width" min="50" max="200" step="5" value="100" data-unit="%" aria-describedby="width-help">
+              <p class="extra-help" id="width-help">Меньше 100% выделяет одну ноту. Больше 100% захватывает соседние частоты, чтобы бас звучал ровнее при смене нот.</p>
+            </div>
+            <div class="extra-control">
+              <div class="extra-control-heading"><label for="synth">Громкость нового баса</label><output id="synth-value" for="synth"></output></div>
+              <input type="range" class="fine-range" id="synth" min="0" max="150" step="5" value="100" data-unit="%" aria-describedby="synth-help">
+              <p class="extra-help" id="synth-help">Если добавленный бас перекрывает голос, убавь. Если его почти не слышно, прибавь. Работает с перенастройкой.</p>
+            </div>
+            <div class="extra-control">
+              <div class="extra-control-heading"><label for="remove">Ослабление исходной ноты</label><output id="remove-value" for="remove"></output></div>
+              <input type="range" class="fine-range" id="remove" min="0" max="100" step="5" value="100" data-unit="%" aria-describedby="remove-help">
+              <p class="extra-help" id="remove-help">На 100% исходная нота подавляется сильнее всего. Убавь, чтобы вернуть часть старого баса. Выбери режим ослабления доминирующей частоты.</p>
+            </div>
+            <div class="extra-control">
+              <div class="extra-control-heading"><label for="attack">Начало новой ноты</label><output id="attack-value" for="attack"></output></div>
+              <input type="range" class="fine-range" id="attack" min="5" max="100" step="5" value="25" data-unit="мс" aria-describedby="attack-help">
+              <p class="extra-help" id="attack-help">Меньше — резче удар. Больше — мягче нарастание. Работает с перенастройкой.</p>
+            </div>
+            <div class="extra-control">
+              <div class="extra-control-heading"><label for="release">Затухание новой ноты</label><output id="release-value" for="release"></output></div>
+              <input type="range" class="fine-range" id="release" min="15" max="400" step="5" value="85" data-unit="мс" aria-describedby="release-help">
+              <p class="extra-help" id="release-help">Уменьши, если ноты слипаются. Увеличь, если бас резко обрывается. Работает с перенастройкой.</p>
+            </div>
+            <div class="extra-control">
+              <div class="extra-control-heading"><label for="wet">Громкость хвоста</label><output id="wet-value" for="wet"></output></div>
+              <input type="range" class="fine-range" id="wet" min="0" max="200" step="5" value="100" data-unit="%" aria-describedby="wet-help">
+              <p class="extra-help" id="wet-help">Прибавь, чтобы послезвучие стало заметнее. Сначала выставь затяг выше 0 мс.</p>
+            </div>
+            <div class="extra-control">
+              <div class="extra-control-heading"><label for="monoHz">Граница моно</label><output id="monoHz-value" for="monoHz"></output></div>
+              <input type="range" class="fine-range" id="monoHz" min="0" max="180" step="5" value="0" data-unit="Гц" aria-describedby="monoHz-help">
+              <p class="extra-help" id="monoHz-help">Включи «Свести низ в моно». Чем выше граница, тем больше низких звуков будут одинаковыми слева и справа. Авто подходит для старта.</p>
+            </div>
+            <button type="button" class="tool-button" id="reset-fine">Сбросить точные настройки</button>
+          </details>
           <div class="setting-card export-setting">
-            <div class="setting-heading"><div><h3>Экспорт MP3</h3><p>Качество готового файла</p></div></div>
+            <div class="setting-heading"><div><h3>Экспорт MP3</h3><p>320 кбит/с — для качества, 128 кбит/с — для небольших файлов.</p></div></div>
             <label class="sr-only" for="bitrate-select">Битрейт выходного MP3</label>
             <select id="bitrate-select" class="bitrate-select">
               <option value="320" selected>320 kbps · максимальное качество</option>

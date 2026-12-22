@@ -1,7 +1,6 @@
 import * as T from './vendor/three.js';
 
 const turn = Math.PI * 2;
-const segments = 128;
 
 function braidedLeadMaterial() {
   const tile = document.createElement('canvas');
@@ -135,7 +134,8 @@ function eyelet(outer, inner, depth, sides = 48, boreSides = 32) {
   return geometry.rotateX(-Math.PI/2);
 }
 
-function createModel() {
+function createModel(low) {
+  const segments = low ? 48 : 128;
   const assembly = new T.Group();
   const moving = new T.Group();
   assembly.add(moving);
@@ -150,7 +150,8 @@ function createModel() {
   const steel = finish(0xc5c9cc, .27, .88);
   const casting = finish(0x292a30, .43, .46);
   const rubber = finish(0x19191c, .69);
-  const paper = surface(finish(0x38363a, .76), 'paper');
+  const paper = finish(0x38363a, .76);
+  if (!low) surface(paper, 'paper');
   const black = finish(0x080809, .68);
   const copper = surface(finish(0xff9358, .31, .48), 'coil');
   const fabric = finish(0x794221, .78);
@@ -226,7 +227,7 @@ function createModel() {
   const socket = eyelet(3.9,1.9,1.1,40,6);
   const vent = eyelet(5.2,3.8,.65);
   const gasket = finish(0x111113,.54);
-  for (let i=0; i<12; i++) {
+  for (let i=0; !low && i<12; i++) {
     const angle = (i+.5)*turn/12;
     const ring = mesh(vent,machined);
     ring.position.set(44*Math.cos(angle),-96.9,-44*Math.sin(angle));
@@ -272,12 +273,16 @@ function createModel() {
   shape.lineTo(137, 60);
   shape.bezierCurveTo(126, 35, 101, 12, 75, 4);
   shape.closePath();
-  const rib = new T.ExtrudeGeometry(shape, {depth: 12, bevelThickness: 1.5, bevelSize: 1.4, bevelSegments: 3});
+  const rib = new T.ExtrudeGeometry(shape, {depth: 12, bevelEnabled: !low, curveSegments: low ? 4 : 12, bevelThickness: 1.5, bevelSize: 1.4, bevelSegments: 3});
   rib.translate(0, 0, -6);
   for (let i = 0; i < 8; i++) {
     const angle = (i + .5) * turn / 8;
     const support = mesh(rib, casting);
     support.rotation.y = angle;
+    if (low) {
+      ribs.push({angle, parts:[support]});
+      continue;
+    }
     const recess = mesh(new T.CylinderGeometry(4.3, 4.3, .45, 28), black);
     recess.position.set(144 * Math.cos(angle), 74, -144 * Math.sin(angle));
     const screw = mesh(socket, machined);
@@ -400,16 +405,16 @@ function createModel() {
   };
 }
 
-export function createSpeaker(canvas) {
+export function createSpeaker(canvas, low = false) {
   const renderer = new T.WebGLRenderer({canvas, alpha:true, antialias:true});
   const scene = new T.Scene();
   const camera = new T.PerspectiveCamera(32,1,300,1600);
-  const model = createModel();
+  let model = createModel(low);
   scene.add(model.assembly);
-  scene.environment = studio();
+  scene.environment = low ? null : studio();
   scene.environmentIntensity = 1.25;
   renderer.toneMapping = T.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.16;
+  renderer.toneMappingExposure = 1.12;
   scene.add(new T.HemisphereLight(0xfffaff,0x9996a3,.67));
   function light(color, strength, x,y,z) {
     const lamp = new T.DirectionalLight(color,strength);
@@ -420,7 +425,11 @@ export function createSpeaker(canvas) {
   light(0xafcaff,6,2,2,-3);
   light(0xf8faff,1.1,4,-1,3);
   light(0xffbc82,2.5,-3,.5,-2);
+  light(0xd6ff91,2.1,4,1,-1);
   light(0x9eb7d5,1.9,-1,-5,-3);
+  const accents = scene.children.filter(item => item.isDirectionalLight).slice(2);
+  for (const lamp of accents) lamp.visible = !low;
+  let cut = false;
   let azimuth = 0;
   let elevation = .43;
   let drag;
@@ -439,8 +448,30 @@ export function createSpeaker(canvas) {
     dirty = true;
   });
   return {
+    quality(enabled) {
+      if (enabled === low) return;
+      low = enabled;
+      const old = model.assembly;
+      scene.remove(old);
+      const resources = new Set();
+      old.traverse(part => {
+        if (!part.isMesh) return;
+        resources.add(part.geometry);
+        resources.add(part.material);
+        if (part.material.map) resources.add(part.material.map);
+      });
+      for (const resource of resources) resource.dispose();
+      scene.environment?.dispose();
+      scene.environment = low ? null : studio();
+      for (const lamp of accents) lamp.visible = !low;
+      model = createModel(low);
+      model.setCut(cut);
+      scene.add(model.assembly);
+      dirty = true;
+    },
     view(name) {
-      model.setCut(name === 'cut' || name === 'leads');
+      cut = name === 'cut' || name === 'leads';
+      model.setCut(cut);
       azimuth = {front:0, body:0, cut:Math.PI/4, leads:.34, rear:.25}[name];
       elevation = {front:1.5707,body:.43,cut:.18,leads:.08,rear:-1.14}[name];
       dirty = true;
@@ -451,8 +482,9 @@ export function createSpeaker(canvas) {
         camera.updateProjectionMatrix();
         dirty = true;
       }
-      const width = Math.round(canvas.clientWidth * T.MathUtils.clamp(devicePixelRatio,1.5,2));
-      const height = Math.round(canvas.clientHeight * T.MathUtils.clamp(devicePixelRatio,1.5,2));
+      const scale = low ? Math.min(1, 540 / canvas.clientWidth) : T.MathUtils.clamp(devicePixelRatio,1.5,2);
+      const width = Math.round(canvas.clientWidth * scale);
+      const height = Math.round(canvas.clientHeight * scale);
       if (!width || !height) return;
       if (canvas.width!==width || canvas.height!==height) {
         renderer.setSize(width,height,false);
