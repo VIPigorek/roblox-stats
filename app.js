@@ -1,11 +1,21 @@
+import { Playback, SAMPLE_RATE, analyserPower, db, decodeAudio, mp3Offset, stereoChannels } from './playback.js';
+import { setupMicrophone } from './microphone.js';
+
 (() => {
   'use strict';
 
-  const MAX_FILE_BYTES = 15 * 1024 * 1024;
+  const MAX_MP3_BYTES = 15 * 1024 * 1024;
+  const MAX_OTHER_BYTES = 128 * 1024 * 1024;
   const MAX_DURATION_SECONDS = 5 * 60;
-  const OUTPUT_RATE = 44100;
   const DEFAULT_OUTPUT_BITRATE = 320;
-  const LIMITER_CEILING = 10 ** (-2 / 20);
+  const SETTINGS_KEY = 'low-end-lab.settings';
+  const HISTORY_KEY = 'low-end-lab.history';
+  const THEME_KEY = 'low-end-lab.theme';
+  const PRESETS = {
+    light: { gain: 3, attenuation: 0, sustainMs: 0 },
+    medium: { gain: 6, attenuation: 2, sustainMs: 100 },
+    heavy: { gain: 10, attenuation: 4, sustainMs: 250 }
+  };
   const SPECTRUM_FREQUENCIES = [23, 26, 29, 31, 33, 35, 37, 39, 41, 46, 55, 70, 100];
   const processingBands = [
     { low: 23, high: 26 },
@@ -27,6 +37,7 @@
     crcTable[tableIndex] = crc >>> 0;
   }
 
+  const get = id => document.getElementById(id);
   const elements = {
     boot: document.getElementById('boot-screen'),
     bandButtons: [...document.querySelectorAll('.band-option')],
@@ -63,10 +74,57 @@
   };
   const tracks = [];
   const tone = { context: null, oscillator: null, gain: null };
-  const spectrumSources = new Map();
-  const spectrum = { context: null, analyser: null, activeAudio: null, frame: 0, values: null };
+  const customBand = get('custom-band');
+  const bandLow = get('band-low');
+  const bandHigh = get('band-high');
+  const monoBass = get('mono-bass');
+  const retuneBass = get('retune-bass');
+  const retuneMode = get('retune-mode');
+  const presetButtons = [...document.querySelectorAll('[data-preset]')];
+  const shareUrl = get('share-url');
+  const spectrumCompare = get('spectrum-compare');
+  const spectrumLegend = get('spectrum-legend');
+  const downloadSeparate = get('download-separate');
+  const queueSize = get('queue-size');
+  let selectedBand = processingBands[4];
+  let isCustom = false;
   let processing = false;
+  let downloading = false;
   let noticeTimeout;
+  const history = readStorage(HISTORY_KEY, []);
+  const sessions = Array.isArray(history) ? history.slice(0, 40) : [];
+
+  for (const column of elements.spectrumColumns) {
+    const after = document.createElement('i');
+    after.className = 'spectrum-after';
+    after.hidden = true;
+    column.append(after);
+  }
+  const microphone = setupMicrophone({
+    frequency: () => Number(elements.toneFrequencyRange.value),
+    onFrame: (node, width) => drawSpectrum([{ nodes: [node], after: false }], width, 'Микрофон · низкие частоты', false),
+    onStop: () => setSpectrumIdle()
+  });
+  const playback = new Playback({
+    onFrame: (track, branches, width) => {
+      if (microphone.active) return;
+      const overlay = spectrumCompare.getAttribute('aria-pressed') === 'true' && Boolean(track.outputBlob);
+      const visible = overlay ? branches : branches.filter(branch => branch.after === track.after);
+      drawSpectrum(visible, width, `${track.after ? 'После' : 'До'} · ${track.file.name}`, overlay);
+    },
+    onIdle: () => { if (!microphone.active) setSpectrumIdle(); },
+    onError: error => notify(`Не удалось воспроизвести трек: ${error.message}`)
+  });
+
+  function readStorage(key, fallback) {
+    try { return JSON.parse(localStorage.getItem(key)) ?? fallback; }
+    catch { return fallback; }
+  }
+
+  function writeStorage(key, value) {
+    try { localStorage.setItem(key, JSON.stringify(value)); }
+    catch { /* The app remains usable when storage is disabled. */ }
+  }
 
   function showBootScreen() {
     if (!elements.boot || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
@@ -105,20 +163,26 @@
   }
 
   function updateControls() {
-    const pending = tracks.some(track => track.state === 'queued' || track.state === 'error');
-    const completedCount = tracks.filter(track => track.state === 'done').length;
+    const pending = tracks.some(track => !track.invalid) && tracks.every(track => track.state !== 'checking');
+    const completed = tracks.filter(track => track.outputBlob);
+    const completedCount = completed.length;
     const hasTracks = tracks.length > 0;
     elements.queue.hidden = !hasTracks;
     elements.trackCount.textContent = String(tracks.length);
     elements.trackWord.textContent = pluralizeTracks(tracks.length);
-    elements.processAll.disabled = processing || !pending;
+    elements.processAll.disabled = processing || downloading || !pending;
     elements.processAll.querySelector('span:nth-child(2)').textContent = processing
       ? 'Идёт обработка…'
-      : pending ? 'Обработать MP3' : 'Всё готово';
+      : completedCount ? 'Обработать заново' : 'Обработать в MP3';
+    const inputSize = tracks.reduce((bytes, track) => bytes + track.file.size, 0);
+    const outputSize = completed.reduce((bytes, track) => bytes + track.outputBlob.size, 0);
+    queueSize.textContent = `Исходники: ${formatBytes(inputSize)}${outputSize ? ` · MP3: ${formatBytes(outputSize)}` : ''}`;
     elements.downloadArchive.hidden = completedCount <= 3;
-    elements.downloadArchive.disabled = processing;
+    elements.downloadArchive.disabled = processing || downloading;
+    downloadSeparate.hidden = !completedCount;
+    downloadSeparate.disabled = processing || downloading;
     elements.downloadArchive.textContent = `↓ Скачать ZIP · ${completedCount}`;
-    elements.clearAll.disabled = processing;
+    elements.clearAll.disabled = processing || downloading;
     elements.fileInput.disabled = processing;
     elements.dropzone.classList.toggle('is-disabled', processing);
     elements.bandButtons.forEach(button => { button.disabled = processing; });
@@ -126,12 +190,15 @@
     elements.attenuation.disabled = processing;
     elements.sustain.disabled = processing;
     elements.bitrate.disabled = processing;
+    for (const control of [customBand, bandLow, bandHigh, monoBass, retuneBass, retuneMode, ...presetButtons]) {
+      control.disabled = processing;
+    }
     elements.toneFrequencyRange.disabled = processing;
     elements.toneStepDown.disabled = processing;
     elements.toneStepUp.disabled = processing;
     elements.toneToggle.disabled = processing;
     elements.toneVolumeRange.disabled = processing;
-    elements.trackList.querySelectorAll('.track-remove').forEach(button => { button.disabled = processing; });
+    elements.trackList.querySelectorAll('.track-remove').forEach(button => { button.disabled = processing || downloading; });
   }
 
   function getBandId(band) {
@@ -150,11 +217,18 @@
     return { band: nearestBand.band, isNearest: true };
   }
 
-  function selectBand(band, frequency, isManual = false, isNearest = false) {
+  function selectBand(band, frequency, isManual = false, isNearest = false, custom = false) {
+    selectedBand = band;
+    isCustom = custom;
     const bandId = getBandId(band);
     elements.bandButtons.forEach(button => {
-      button.setAttribute('aria-pressed', String(button.dataset.band === bandId));
+      button.setAttribute('aria-pressed', String(!custom && button.dataset.band === bandId));
     });
+    customBand.setAttribute('aria-pressed', String(custom));
+    if (custom) {
+      bandLow.value = band.low;
+      bandHigh.value = band.high;
+    }
     const range = `${band.low}–${band.high} Hz`;
     elements.bandRecommendation.textContent = isManual
       ? `Выбрано вручную: ${range}`
@@ -171,6 +245,7 @@
     }
     const { band, isNearest } = findBandForFrequency(frequency);
     selectBand(band, frequency, false, isNearest);
+    saveSettings();
   }
 
   async function stopTone() {
@@ -231,103 +306,39 @@
   function setTrackState(track, state) {
     track.state = state;
     track.card.dataset.state = state;
+    playback.update(track);
     updateControls();
   }
 
   function setSpectrumIdle() {
     elements.spectrum.dataset.playing = 'false';
     elements.spectrumStatus.textContent = 'Запусти трек — столбики покажут активные герцы';
-    elements.spectrum.setAttribute('aria-label', 'Низкочастотный спектр. Включи воспроизведение трека, чтобы увидеть активные частоты.');
+    spectrumLegend.hidden = true;
     elements.spectrumColumns.forEach(column => {
       column.querySelector('i').style.height = '5%';
+      column.querySelector('.spectrum-after').hidden = true;
     });
   }
 
-  function drawSpectrum() {
-    if (!spectrum.activeAudio || spectrum.activeAudio.paused || spectrum.activeAudio.ended) {
-      stopSpectrum(spectrum.activeAudio);
-      return;
-    }
-
-    spectrum.analyser.getFloatFrequencyData(spectrum.values);
-    const binWidth = spectrum.context.sampleRate / spectrum.analyser.fftSize;
+  function drawSpectrum(branches, width, label, overlay) {
+    branches.forEach(({ nodes }) => {
+      nodes.forEach(({ analyser, bins }) => analyser.getFloatFrequencyData(bins));
+    });
+    elements.spectrum.dataset.playing = 'true';
+    if (elements.spectrumStatus.textContent !== label) elements.spectrumStatus.textContent = label;
+    spectrumLegend.hidden = !overlay;
     elements.spectrumColumns.forEach((column, index) => {
       const center = SPECTRUM_FREQUENCIES[index];
-      const low = index === 0 ? 0 : (SPECTRUM_FREQUENCIES[index - 1] + center) / 2;
+      const low = index === 0 ? 20 : (SPECTRUM_FREQUENCIES[index - 1] + center) / 2;
       const high = index === SPECTRUM_FREQUENCIES.length - 1
-        ? center + 15
-        : (center + SPECTRUM_FREQUENCIES[index + 1]) / 2;
-      const firstBin = Math.max(0, Math.floor(low / binWidth));
-      const lastBin = Math.min(spectrum.values.length - 1, Math.ceil(high / binWidth));
-      let totalAmplitude = 0;
-      let count = 0;
-      for (let bin = firstBin; bin <= lastBin; bin += 1) {
-        const decibels = spectrum.values[bin];
-        if (Number.isFinite(decibels)) {
-          totalAmplitude += 10 ** (decibels / 20);
-          count += 1;
-        }
-      }
-      const averageDb = count ? 20 * Math.log10(totalAmplitude / count) : -100;
-      const level = Math.max(0, Math.min(1, (averageDb + 82) / 54));
-      column.querySelector('i').style.height = `${5 + level * 92}%`;
+        ? center + 15 : (center + SPECTRUM_FREQUENCIES[index + 1]) / 2;
+      const bars = column.querySelectorAll('i');
+      bars[1].hidden = !overlay;
+      branches.forEach(({ nodes, after }) => {
+        const level = Math.max(0, Math.min(1, (db(analyserPower(nodes, width, low, high)) + 85) / 60));
+        bars[overlay && after ? 1 : 0].style.height = `${5 + level * 79}%`;
+      });
     });
-    spectrum.frame = window.requestAnimationFrame(drawSpectrum);
-  }
-
-  function stopSpectrum(audio) {
-    if (!audio || spectrum.activeAudio !== audio) return;
-    window.cancelAnimationFrame(spectrum.frame);
-    spectrum.activeAudio = null;
-    setSpectrumIdle();
-  }
-
-  function startSpectrum(audio, track) {
-    const AudioContextConstructor = window.AudioContext || window.webkitAudioContext;
-    if (!AudioContextConstructor) {
-      elements.spectrumStatus.textContent = 'Анализ спектра не поддерживается этим браузером';
-      return;
-    }
-    try {
-      elements.trackList.querySelectorAll('audio').forEach(player => {
-        if (player !== audio) player.pause();
-      });
-
-      if (!spectrum.context) {
-        spectrum.context = new AudioContextConstructor();
-        spectrum.analyser = spectrum.context.createAnalyser();
-        spectrum.analyser.fftSize = 16384;
-        spectrum.analyser.smoothingTimeConstant = 0.72;
-        spectrum.values = new Float32Array(spectrum.analyser.frequencyBinCount);
-        spectrum.analyser.connect(spectrum.context.destination);
-      }
-      if (!spectrumSources.has(audio)) {
-        const source = spectrum.context.createMediaElementSource(audio);
-        source.connect(spectrum.analyser);
-        spectrumSources.set(audio, source);
-        track.audioNodes.push(source);
-      }
-
-      spectrum.activeAudio = audio;
-      void spectrum.context.resume().catch(error => {
-        elements.spectrumStatus.textContent = 'Браузер не разрешил анализ воспроизведения';
-        notify(error instanceof Error ? `Не удалось запустить анализатор: ${error.message}` : 'Не удалось запустить анализатор.');
-      });
-      elements.spectrum.dataset.playing = 'true';
-      elements.spectrumStatus.textContent = `ИГРАЕТ · ${track.file.name}`;
-      elements.spectrum.setAttribute('aria-label', `Спектр воспроизводимого трека ${track.file.name}. Столбики показывают энергию по частотам в герцах.`);
-      window.cancelAnimationFrame(spectrum.frame);
-      spectrum.frame = window.requestAnimationFrame(drawSpectrum);
-    } catch (error) {
-      elements.spectrumStatus.textContent = 'Не удалось подключить визуализацию спектра';
-      notify(error instanceof Error ? `Анализатор спектра: ${error.message}` : 'Не удалось подключить анализатор спектра.');
-    }
-  }
-
-  function connectTrackPlayer(audio, track) {
-    audio.addEventListener('play', () => startSpectrum(audio, track));
-    audio.addEventListener('pause', () => stopSpectrum(audio));
-    audio.addEventListener('ended', () => stopSpectrum(audio));
   }
 
   function crc32(bytes) {
@@ -416,7 +427,28 @@
     return new Blob([...payload, ...directory, end], { type: 'application/zip' });
   }
 
-  function triggerDownload(url, filename) {
+  async function triggerDownload(url, filename, blob) {
+    if (window.LowEndAndroid && blob) {
+      const bridge = window.LowEndAndroid;
+      if (!bridge.beginDownload(filename, blob.type)) throw new Error('Не удалось создать файл.');
+      try {
+        for (let offset = 0; offset < blob.size; offset += 256 * 1024) {
+          const part = blob.slice(offset, offset + 256 * 1024);
+          const base64 = await new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(reader.result.split(',')[1]);
+            reader.onerror = reject;
+            reader.readAsDataURL(part);
+          });
+          if (!bridge.writeDownload(base64)) throw new Error('Не удалось записать файл.');
+        }
+        if (!bridge.finishDownload(true)) throw new Error('Не удалось сохранить файл.');
+      } catch (error) {
+        bridge.finishDownload(false);
+        throw error;
+      }
+      return;
+    }
     const link = document.createElement('a');
     link.href = url;
     link.download = filename;
@@ -426,10 +458,28 @@
     link.remove();
   }
 
+  async function downloadMany() {
+    if (downloading || processing) return;
+    downloading = true;
+    updateControls();
+    try {
+      for (const track of tracks.filter(item => item.outputBlob)) {
+        await triggerDownload(track.outputUrl, track.outputName, track.outputBlob);
+      }
+      if (!window.LowEndAndroid) notify('Если браузер запросит разрешение на несколько скачиваний, нажми «Разрешить».');
+    } catch (error) {
+      notify(error.message);
+    } finally {
+      downloading = false;
+      updateControls();
+    }
+  }
+
   async function downloadArchive() {
-    const completed = tracks.filter(track => track.state === 'done' && track.outputBlob);
-    if (completed.length <= 3) return;
-    elements.downloadArchive.disabled = true;
+    const completed = tracks.filter(track => track.outputBlob);
+    if (downloading || completed.length <= 3) return;
+    downloading = true;
+    updateControls();
     elements.downloadArchive.textContent = 'Создаём архив…';
     try {
       const archive = await createZip(completed.map(track => ({
@@ -437,12 +487,13 @@
         name: track.outputName
       })));
       const url = URL.createObjectURL(archive);
-      triggerDownload(url, 'LOW-END-LAB-processed-tracks.zip');
       window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
-      elements.spectrumStatus.textContent = `Архив готов · ${completed.length} обработанных треков`;
+      await triggerDownload(url, 'LOW-END-LAB-processed-tracks.zip', archive);
+      notify(`Архив готов · ${completed.length} обработанных треков`);
     } catch (error) {
       notify(error instanceof Error ? `Не удалось собрать ZIP: ${error.message}` : 'Не удалось собрать ZIP-архив.');
     } finally {
+      downloading = false;
       updateControls();
     }
   }
@@ -451,7 +502,7 @@
     const id = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
     const card = document.createElement('article');
     card.className = 'track-card';
-    card.dataset.state = 'queued';
+    card.dataset.state = 'checking';
 
     const head = document.createElement('div');
     head.className = 'track-head';
@@ -465,7 +516,8 @@
     name.textContent = file.name;
     const meta = document.createElement('span');
     meta.className = 'track-meta';
-    meta.textContent = `${formatBytes(file.size)} · MP3 · готов к обработке`;
+    const format = file.name.split('.').at(-1).toUpperCase();
+    meta.textContent = `${formatBytes(file.size)} · ${format} · читаем длительность…`;
     identity.append(name, meta);
 
     const remove = document.createElement('button');
@@ -478,18 +530,13 @@
 
     const sourceRow = document.createElement('div');
     sourceRow.className = 'track-source';
-    const sourceAudio = document.createElement('audio');
-    sourceAudio.controls = true;
-    sourceAudio.preload = 'metadata';
-    sourceAudio.src = URL.createObjectURL(file);
-    sourceRow.append(sourceAudio);
 
     const progress = document.createElement('div');
     progress.className = 'track-progress';
     const progressHead = document.createElement('div');
     progressHead.className = 'track-progress-head';
     const progressLabel = document.createElement('span');
-    progressLabel.textContent = 'Готов к обработке';
+    progressLabel.textContent = 'Читаем параметры файла…';
     const progressValue = document.createElement('span');
     progressValue.className = 'track-progress-value';
     progressValue.textContent = '0%';
@@ -505,30 +552,69 @@
     elements.trackList.append(card);
 
     const track = {
-      id, file, card, meta, sourceAudio, sourceUrl: sourceAudio.src,
-      progressFill, progressLabel, progressValue, audioNodes: [],
-      outputUrl: null, outputBlob: null, outputName: null, state: 'queued'
+      id, file, card, meta, format, progressFill, progressLabel, progressValue,
+      outputUrl: null, outputBlob: null, outputName: null, state: 'checking'
     };
     tracks.push(track);
-    connectTrackPlayer(sourceAudio, track);
+    playback.attach(track, sourceRow);
     updateControls();
+    void inspectTrack(track);
+  }
+
+  function inspectTrack(track) {
+    const metadata = document.createElement('audio');
+    metadata.preload = 'metadata';
+    const url = URL.createObjectURL(track.file);
+    let read = false;
+    const timeout = setTimeout(() => void finish(), 6000);
+    async function finish(duration) {
+      if (read) return;
+      read = true;
+      clearTimeout(timeout);
+      URL.revokeObjectURL(url);
+      metadata.removeAttribute('src');
+      metadata.load();
+      if (!tracks.includes(track)) return;
+      try {
+        const length = Number.isFinite(duration) && duration > 0
+          ? duration : (await decodeAudio(track.file)).duration;
+        if (!length || length > MAX_DURATION_SECONDS + 0.05) throw new Error('Длительность трека превышает 5 минут.');
+        if (!tracks.includes(track)) return;
+        const seconds = Math.round(length);
+        const bitrate = Math.round(track.file.size * 8 / length / 1000);
+        track.duration = length;
+        track.inputMeta = `${track.format} · ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')} · ≈ ${bitrate} кбит/с · ${formatBytes(track.file.size)}`;
+        track.meta.textContent = track.inputMeta;
+        setTrackState(track, 'queued');
+        setProgress(track, 0, 'Готов к обработке');
+      } catch (error) {
+        if (!tracks.includes(track)) return;
+        track.invalid = true;
+        setTrackState(track, 'error');
+        setProgress(track, 0, error.name === 'EncodingError'
+          ? `Браузер не смог открыть ${track.format}. Проверь кодек или конвертируй файл в WAV.`
+          : error.message);
+      }
+    }
+    metadata.addEventListener('loadedmetadata', () => void finish(metadata.duration), { once: true });
+    metadata.addEventListener('error', () => void finish(), { once: true });
+    track.cancelInspection = () => {
+      read = true;
+      clearTimeout(timeout);
+      URL.revokeObjectURL(url);
+      metadata.removeAttribute('src');
+      metadata.load();
+    };
+    metadata.src = url;
   }
 
   function removeTrack(id) {
-    if (processing) return;
+    if (processing || downloading) return;
     const index = tracks.findIndex(track => track.id === id);
     if (index < 0) return;
     const [track] = tracks.splice(index, 1);
-    track.card.querySelectorAll('audio').forEach(audio => {
-      audio.pause();
-      const source = spectrumSources.get(audio);
-      if (source) {
-        source.disconnect();
-        spectrumSources.delete(audio);
-      }
-    });
-    track.audioNodes.forEach(source => source.disconnect());
-    URL.revokeObjectURL(track.sourceUrl);
+    if (playback.active === track) playback.unload();
+    track.cancelInspection?.();
     if (track.outputUrl) URL.revokeObjectURL(track.outputUrl);
     track.card.remove();
     tracks.forEach((item, position) => {
@@ -545,16 +631,17 @@
     let added = 0;
     const errors = [];
     for (const file of files) {
-      if (!/\.mp3$/i.test(file.name)) {
-        errors.push(`${file.name}: выбери файл MP3.`);
+      if (!/\.(mp3|wav|m4a|flac)$/i.test(file.name)) {
+        errors.push(`${file.name}: выбери MP3, WAV, M4A или FLAC.`);
         continue;
       }
       if (file.size === 0) {
         errors.push(`${file.name}: файл пустой.`);
         continue;
       }
-      if (file.size > MAX_FILE_BYTES) {
-        errors.push(`${file.name}: размер превышает 15 МБ.`);
+      const isMp3 = /\.mp3$/i.test(file.name);
+      if (file.size > (isMp3 ? MAX_MP3_BYTES : MAX_OTHER_BYTES)) {
+        errors.push(`${file.name}: размер превышает ${isMp3 ? 15 : 128} МБ.`);
         continue;
       }
       createTrack(file);
@@ -569,177 +656,238 @@
     }
   }
 
-  function toInt16(sample) {
-    const clamped = Math.max(-1, Math.min(1, sample));
-    return clamped < 0 ? Math.round(clamped * 32768) : Math.round(clamped * 32767);
+  function settingsFromControls() {
+    const { low, high } = selectedBand;
+    return {
+      band: getBandId(selectedBand), custom: isCustom, low, high,
+      center: (low + high) / 2,
+      gain: Number(elements.gain.value),
+      attenuation: Number(elements.attenuation.value),
+      sustainMs: Number(elements.sustain.value),
+      bitrate: Number(elements.bitrate.value) || DEFAULT_OUTPUT_BITRATE,
+      mono: monoBass.checked,
+      retune: retuneBass.checked ? retuneMode.value : ''
+    };
+  }
+
+  function saveSettings() {
+    elements.gainOutput.textContent = `+${elements.gain.value}`;
+    const attenuation = Number(elements.attenuation.value);
+    elements.attenuationOutput.value = `${attenuation ? `−${attenuation}` : '0'} dB`;
+    elements.sustainOutput.value = `${elements.sustain.value} ms`;
+    elements.formatBadge.textContent = `MP3 · ${elements.bitrate.value} KBPS`;
+    get('retune-options').hidden = !retuneBass.checked;
+    shareUrl.hidden = true;
+    writeStorage(SETTINGS_KEY, settingsFromControls());
+  }
+
+  function bounded(value, fallback, min, max, step = 1) {
+    if (value === undefined || value === null || value === '') return fallback;
+    const number = Number(value);
+    if (!Number.isFinite(number) || number < min || number > max) return fallback;
+    return Math.round(number / step) * step;
+  }
+
+  function bandFromId(id) {
+    const match = /^(\d{2,3})-(\d{2,3})$/.exec(id);
+    if (!match) return null;
+    const low = Number(match[1]);
+    const high = Number(match[2]);
+    return low >= 20 && high <= 100 && high - low >= 2 ? { low, high } : null;
+  }
+
+  function applySettings(values) {
+    const current = settingsFromControls();
+    const band = bandFromId(values.band);
+    if (band) {
+      const standard = processingBands.some(item => getBandId(item) === getBandId(band));
+      selectBand(band, null, true, false, !standard || values.custom === true || values.custom === '1');
+    }
+    elements.gain.value = bounded(values.gain, current.gain, 0, 12);
+    elements.attenuation.value = bounded(values.attenuation, current.attenuation, 0, 12);
+    elements.sustain.value = bounded(values.sustainMs, current.sustainMs, 0, 500, 25);
+    if ([128, 192, 256, 320].includes(Number(values.bitrate))) elements.bitrate.value = values.bitrate;
+    if ([true, false, '1', '0'].includes(values.mono)) monoBass.checked = values.mono === true || values.mono === '1';
+    if (['', 'add', 'replace'].includes(values.retune)) {
+      retuneBass.checked = Boolean(values.retune);
+      if (values.retune) retuneMode.value = values.retune;
+    }
+    saveSettings();
+  }
+
+  function setCustomBand() {
+    const band = bandFromId(`${bandLow.value}-${bandHigh.value}`);
+    if (!band) {
+      notify('Укажи диапазон от 20 до 100 Гц шириной хотя бы 2 Гц.');
+      return;
+    }
+    selectBand(band, null, true, false, true);
+    saveSettings();
+  }
+
+  async function shareSettings() {
+    const settings = settingsFromControls();
+    const url = new URL(window.LowEndAndroid ? 'https://vipigorek.github.io/roblox-stats/' : location.href);
+    url.search = '';
+    url.hash = '';
+    for (const key of ['band', 'custom', 'gain', 'attenuation', 'sustainMs', 'bitrate', 'mono', 'retune']) {
+      const value = settings[key];
+      url.searchParams.set(key, typeof value === 'boolean' ? Number(value) : value);
+    }
+    shareUrl.value = url.href;
+    shareUrl.hidden = false;
+    try {
+      await navigator.clipboard.writeText(url.href);
+      notify('Ссылка на настройки скопирована.');
+    } catch {
+      shareUrl.focus();
+      shareUrl.select();
+      notify('Скопируй выделенную ссылку.');
+    }
+  }
+
+  function settingsDescription(settings) {
+    const bass = settings.mono ? ' · моно-низ' : '';
+    const retune = settings.retune ? ` · перенастройка (${settings.retune === 'replace' ? 'замена' : 'подмешивание'})` : '';
+    return `${settings.band.replace('-', '–')} Гц · +${settings.gain} дБ · вне полосы −${settings.attenuation} дБ · хвост ${settings.sustainMs} мс · ${settings.bitrate} кбит/с${bass}${retune}`;
+  }
+
+  function renderHistory() {
+    const rows = sessions.filter(entry => entry?.settings?.band && Number.isFinite(entry.date)).map(entry => {
+      const row = document.createElement('li');
+      const title = document.createElement('strong');
+      title.textContent = entry.name;
+      const details = document.createElement('span');
+      details.textContent = `${new Date(entry.date).toLocaleString('ru-RU')} · ${settingsDescription(entry.settings)}`;
+      row.append(title, details);
+      return row;
+    });
+    get('session-list').replaceChildren(...rows);
+    get('history-empty').hidden = Boolean(rows.length);
+  }
+
+  function addToHistory(track, settings) {
+    sessions.unshift({ name: track.file.name, settings, date: Date.now() });
+    sessions.splice(40);
+    writeStorage(HISTORY_KEY, sessions);
+    renderHistory();
+  }
+
+  function runWorker(worker, data, track) {
+    return new Promise((resolve, reject) => {
+      worker.onmessage = ({ data: result }) => {
+        if (result.progress !== undefined) setProgress(track, result.progress, result.label);
+        else if (result.error) reject(new Error(result.error));
+        else resolve(result);
+      };
+      worker.onerror = event => {
+        event.preventDefault();
+        reject(new Error(event.message || 'Не удалось запустить обработчик аудио.'));
+      };
+      worker.onmessageerror = () => reject(new Error('Не удалось получить результат обработки.'));
+      worker.postMessage(data, data.channels.map(channel => channel.buffer));
+    });
+  }
+
+  function showResult(track, result, after, settings) {
+    const { before, blob, outputSamples, sourceHz } = result;
+    const output = document.createElement('div');
+    output.className = 'track-output';
+    const details = document.createElement('span');
+    details.className = 'track-output-label';
+    details.textContent = settingsDescription(settings);
+    const measured = document.createElement('span');
+    measured.className = 'track-measurement';
+    measured.title = 'Среднеквадратичный уровень в выбранной полосе по двум каналам за длительность исходника. Результат измерен после декодирования готового MP3.';
+    const beforeDb = db(before);
+    const afterDb = db(after);
+    const delta = afterDb - beforeDb;
+    if (beforeDb < -85) {
+      measured.textContent = afterDb < -85
+        ? 'Уровень в полосе ниже −85 dBFS в обеих версиях.'
+        : `Уровень в полосе: ниже −85 → ${afterDb.toFixed(1)} dBFS`;
+    } else if (afterDb < -85) {
+      measured.textContent = `Уровень в полосе: ${beforeDb.toFixed(1)} → ниже −85 dBFS`;
+    } else {
+      measured.textContent = `Изменение в полосе: ${delta >= 0 ? '+' : ''}${delta.toFixed(1)} дБ (${beforeDb.toFixed(1)} → ${afterDb.toFixed(1)} dBFS)`;
+    }
+    if (sourceHz) measured.textContent += ` · бас ${sourceHz} → ${settings.center} Гц`;
+    else if (settings.retune) measured.textContent += ' · перенастройка не потребовалась или исходный бас слишком слабый';
+
+    const url = URL.createObjectURL(blob);
+    const baseName = track.file.name.replace(/\.[^.]+$/, '');
+    const filename = safeFilename(`${baseName} - LOW END LAB.mp3`);
+    const download = document.createElement('a');
+    download.className = 'download-link';
+    download.href = url;
+    download.download = filename;
+    download.textContent = '↓ Скачать';
+    if (window.LowEndAndroid) {
+      download.addEventListener('click', async event => {
+        event.preventDefault();
+        if (processing || downloading) return;
+        downloading = true;
+        updateControls();
+        try { await triggerDownload(url, filename, blob); }
+        catch (error) { notify(error.message); }
+        finally {
+          downloading = false;
+          updateControls();
+        }
+      });
+    }
+    output.append(details, measured, download);
+
+    if (playback.active === track) playback.unload();
+    const oldUrl = track.outputUrl;
+    if (track.outputElement) track.outputElement.replaceWith(output);
+    else track.card.append(output);
+    Object.assign(track, {
+      outputElement: output, outputUrl: url, outputName: filename, outputBlob: blob, outputSamples, after: true
+    });
+    if (oldUrl) URL.revokeObjectURL(oldUrl);
+    track.meta.textContent = `${track.inputMeta} → MP3 · ${formatBytes(blob.size)}`;
+    setTrackState(track, 'done');
+    setProgress(track, 100, 'Готово — сравни версии или скачай MP3');
+    addToHistory(track, settings);
   }
 
   async function processTrack(track, settings) {
     setTrackState(track, 'processing');
-    setProgress(track, 2, 'Декодируем MP3…');
+    setProgress(track, 2, `Декодируем ${track.format}…`);
+    let worker;
     try {
-      const audioContext = new (window.AudioContext || window.webkitAudioContext)();
-      let decoded;
-      try {
-        decoded = await audioContext.decodeAudioData(await track.file.arrayBuffer());
-      } finally {
-        await audioContext.close();
-      }
-
-      if (!decoded.length || decoded.duration > MAX_DURATION_SECONDS) {
+      const decoded = await decodeAudio(track.file);
+      if (!decoded.length || decoded.duration > MAX_DURATION_SECONDS + 0.05) {
         throw new Error('Длительность трека превышает 5 минут.');
       }
-      setProgress(track, 12, 'Настраиваем эквалайзер…');
-
-      const sourceFrameCount = Math.ceil(decoded.duration * OUTPUT_RATE);
-      const sustainSeconds = settings.sustainMs / 1000;
-      const frameCount = sourceFrameCount + Math.ceil(sustainSeconds * OUTPUT_RATE);
-      const OfflineContext = window.OfflineAudioContext || window.webkitOfflineAudioContext;
-      if (!OfflineContext) throw new Error('Браузер не поддерживает локальную обработку аудио.');
-      const offline = new OfflineContext(2, frameCount, OUTPUT_RATE);
-      const source = offline.createBufferSource();
-      source.buffer = decoded;
-
-      const lowShelf = offline.createBiquadFilter();
-      lowShelf.type = 'lowshelf';
-      lowShelf.frequency.value = Math.max(12, settings.low * 0.5);
-      lowShelf.gain.value = -settings.attenuation;
-
-      const highShelf = offline.createBiquadFilter();
-      highShelf.type = 'highshelf';
-      highShelf.frequency.value = settings.high * 2;
-      highShelf.gain.value = -settings.attenuation;
-
-      const eq = offline.createBiquadFilter();
-      eq.type = 'peaking';
-      eq.frequency.value = settings.center;
-      eq.Q.value = settings.q;
-      eq.gain.value = settings.gain;
-
-      const compressor = offline.createDynamicsCompressor();
-      compressor.threshold.value = -3;
-      compressor.knee.value = 0;
-      compressor.ratio.value = 12;
-      compressor.attack.value = 0.003;
-      compressor.release.value = 0.15;
-
-      source.connect(lowShelf).connect(highShelf).connect(eq).connect(compressor);
-      compressor.connect(offline.destination);
-
-      if (sustainSeconds > 0) {
-        const delayTime = 0.035;
-        const delay = offline.createDelay(0.1);
-        delay.delayTime.value = delayTime;
-        const bassHighPass = offline.createBiquadFilter();
-        bassHighPass.type = 'highpass';
-        bassHighPass.frequency.value = Math.max(15, settings.low / 2);
-        const bassLowPass = offline.createBiquadFilter();
-        bassLowPass.type = 'lowpass';
-        bassLowPass.frequency.value = Math.min(120, settings.high * 2);
-        const feedback = offline.createGain();
-        feedback.gain.value = Math.min(0.72, 10 ** (-1.8 * delayTime / sustainSeconds));
-        const wet = offline.createGain();
-        wet.gain.value = 0.2;
-
-        compressor.connect(bassHighPass).connect(delay);
-        delay.connect(bassLowPass);
-        bassLowPass.connect(feedback).connect(delay);
-        bassLowPass.connect(wet).connect(offline.destination);
-      }
-
-      source.start(0);
-      setProgress(track, 18, 'Обрабатываем частоты…');
-      const rendered = await offline.startRendering();
-      setProgress(track, 70, `Кодируем MP3 ${settings.bitrate} kbps…`);
-
-      const encoderConstructor = window.lamejs && window.lamejs.Mp3Encoder;
-      if (typeof encoderConstructor !== 'function') {
-        throw new Error('Не удалось загрузить MP3-кодировщик. Обнови страницу и попробуй снова.');
-      }
-      const encoder = new encoderConstructor(2, OUTPUT_RATE, settings.bitrate);
-      const left = rendered.getChannelData(0);
-      const right = rendered.getChannelData(1);
-      let peak = 0;
-      for (let i = 0; i < frameCount; i += 1) {
-        peak = Math.max(peak, Math.abs(left[i]), Math.abs(right[i]));
-      }
-      const limiterGain = peak > LIMITER_CEILING ? LIMITER_CEILING / peak : 1;
-      const chunks = [];
-      const blockSize = 1152;
-      for (let offset = 0; offset < frameCount; offset += blockSize) {
-        const end = Math.min(offset + blockSize, frameCount);
-        const leftBlock = new Int16Array(end - offset);
-        const rightBlock = new Int16Array(end - offset);
-        for (let i = offset; i < end; i += 1) {
-          leftBlock[i - offset] = toInt16(left[i] * limiterGain);
-          rightBlock[i - offset] = toInt16(right[i] * limiterGain);
+      worker = new Worker(new URL('./audio-worker.js', import.meta.url));
+      const result = await runWorker(worker, { channels: stereoChannels(decoded), settings }, track);
+      if (!result.blob.size) throw new Error('Не удалось создать MP3-файл.');
+      setProgress(track, 98, 'Измеряем уровень в готовом MP3…');
+      const rendered = await decodeAudio(result.blob);
+      const { after } = await runWorker(worker, {
+        channels: stereoChannels(rendered),
+        measurement: {
+          offset: mp3Offset(rendered, result.outputSamples), sampleCount: result.samples,
+          low: settings.low, high: settings.high
         }
-        const encoded = encoder.encodeBuffer(leftBlock, rightBlock);
-        if (encoded.length) chunks.push(new Uint8Array(encoded));
-        if (offset % (blockSize * 40) === 0) {
-          setProgress(track, 70 + (offset / frameCount) * 28, `Кодируем MP3 ${settings.bitrate} kbps…`);
-          await new Promise(resolve => window.setTimeout(resolve, 0));
-        }
-      }
-      const finalChunk = encoder.flush();
-      if (finalChunk.length) chunks.push(new Uint8Array(finalChunk));
-
-      const outputBlob = new Blob(chunks, { type: 'audio/mpeg' });
-      if (!outputBlob.size) throw new Error('Не удалось создать MP3-файл.');
-      track.outputBlob = outputBlob;
-      track.outputUrl = URL.createObjectURL(outputBlob);
-      const output = document.createElement('div');
-      output.className = 'track-output';
-      const outputLabel = document.createElement('span');
-      outputLabel.className = 'track-output-label';
-      outputLabel.textContent = `ГОТОВО · ${settings.band} HZ · +${settings.gain} DB · −${settings.attenuation} DB ВНЕ · ХВОСТ ${settings.sustainMs} MS · ${settings.bitrate} KBPS`;
-      const preview = document.createElement('audio');
-      preview.controls = true;
-      preview.preload = 'none';
-      preview.src = track.outputUrl;
-      const download = document.createElement('a');
-      download.className = 'download-link';
-      download.href = track.outputUrl;
-      const baseName = track.file.name.replace(/\.mp3$/i, '');
-      track.outputName = safeFilename(`${baseName} - LOW END LAB.mp3`);
-      download.download = track.outputName;
-      download.textContent = '↓ Скачать';
-      connectTrackPlayer(preview, track);
-      output.append(outputLabel, preview, download);
-      track.card.append(output);
-      track.meta.textContent = `${formatBytes(track.file.size)} → ${formatBytes(outputBlob.size)} · MP3 · ${settings.bitrate} kbps`;
-      setTrackState(track, 'done');
-      setProgress(track, 100, 'Готово — можно прослушать или скачать');
+      }, track);
+      track.duration = result.samples / SAMPLE_RATE;
+      showResult(track, result, after, settings);
     } catch (error) {
-      setTrackState(track, 'error');
-      setProgress(track, track.progress, error instanceof Error ? error.message : 'Не удалось обработать файл.');
+      setTrackState(track, track.outputBlob ? 'done' : 'error');
+      setProgress(track, 0, error.name === 'EncodingError'
+        ? `Этот браузер не смог декодировать ${track.format}.` : error.message);
+    } finally {
+      worker?.terminate();
     }
   }
 
   async function processAll() {
-    if (processing) return;
-    const selectedButton = elements.bandButtons.find(button => button.getAttribute('aria-pressed') === 'true');
-    const band = selectedButton && selectedButton.dataset.band;
-    const selectedBand = processingBands.find(item => getBandId(item) === band);
-    if (!selectedBand) {
-      notify('Выбери рабочую полосу частот.');
-      return;
-    }
-    const center = (selectedBand.low + selectedBand.high) / 2;
-    const settings = {
-      band: getBandId(selectedBand),
-      low: selectedBand.low,
-      high: selectedBand.high,
-      center,
-      q: center / (selectedBand.high - selectedBand.low),
-      gain: Number(elements.gain.value),
-      attenuation: Number(elements.attenuation.value),
-      sustainMs: Number(elements.sustain.value),
-      bitrate: Number(elements.bitrate.value) || DEFAULT_OUTPUT_BITRATE
-    };
-    const pending = tracks.filter(track => track.state === 'queued' || track.state === 'error');
-    if (!pending.length) return;
-
+    if (processing || downloading || elements.processAll.disabled) return;
+    const settings = settingsFromControls();
+    const pending = tracks.filter(track => !track.invalid && track.state !== 'checking');
     processing = true;
     updateControls();
     try {
@@ -755,6 +903,7 @@
     button.addEventListener('click', () => {
       const selectedBand = processingBands.find(item => getBandId(item) === button.dataset.band);
       if (selectedBand) selectBand(selectedBand, Number(elements.toneFrequencyRange.value), true);
+      saveSettings();
     });
   });
   elements.toneStepDown.addEventListener('click', () => {
@@ -774,18 +923,20 @@
       tone.gain.gain.setTargetAtTime(volume / 100, tone.context.currentTime, 0.02);
     }
   });
-  elements.gain.addEventListener('input', () => {
-    elements.gainOutput.textContent = `+${elements.gain.value}`;
-  });
-  elements.attenuation.addEventListener('input', () => {
-    const attenuation = Number(elements.attenuation.value);
-    elements.attenuationOutput.value = `${attenuation === 0 ? '0' : `−${attenuation}`} dB`;
-  });
-  elements.sustain.addEventListener('input', () => {
-    elements.sustainOutput.value = `${elements.sustain.value} ms`;
-  });
-  elements.bitrate.addEventListener('change', () => {
-    elements.formatBadge.textContent = `MP3 · ${elements.bitrate.value} KBPS`;
+  for (const control of [elements.gain, elements.attenuation, elements.sustain]) {
+    control.addEventListener('input', saveSettings);
+  }
+  for (const control of [elements.bitrate, monoBass, retuneBass, retuneMode]) {
+    control.addEventListener('change', saveSettings);
+  }
+  presetButtons.forEach(button => button.addEventListener('click', () => applySettings(PRESETS[button.dataset.preset])));
+  customBand.addEventListener('click', setCustomBand);
+  for (const control of [bandLow, bandHigh]) {
+    control.addEventListener('change', () => { if (isCustom) setCustomBand(); });
+  }
+  get('share-settings').addEventListener('click', shareSettings);
+  spectrumCompare.addEventListener('click', () => {
+    spectrumCompare.setAttribute('aria-pressed', String(spectrumCompare.getAttribute('aria-pressed') !== 'true'));
   });
   elements.fileInput.addEventListener('change', event => {
     addFiles(event.target.files);
@@ -804,28 +955,55 @@
     addFiles(event.dataTransfer.files);
   });
   elements.clearAll.addEventListener('click', () => {
-    if (processing) return;
+    if (processing || downloading) return;
     tracks.slice().forEach(track => removeTrack(track.id));
   });
   elements.processAll.addEventListener('click', processAll);
   elements.downloadArchive.addEventListener('click', downloadArchive);
+  downloadSeparate.addEventListener('click', downloadMany);
+
+  const themeToggle = get('theme-toggle');
+  function setTheme(theme) {
+    const light = theme === 'light';
+    document.documentElement.dataset.theme = light ? 'light' : 'dark';
+    themeToggle.textContent = light ? 'Тёмная тема' : 'Светлая тема';
+    themeToggle.setAttribute('aria-pressed', String(light));
+    document.querySelector('[name="theme-color"]').content = light ? '#f3f5ef' : '#0a0d0b';
+    writeStorage(THEME_KEY, theme);
+  }
+  themeToggle.addEventListener('click', () => {
+    setTheme(document.documentElement.dataset.theme === 'light' ? 'dark' : 'light');
+  });
+  setTheme(readStorage(THEME_KEY, 'dark'));
+
+  const install = get('install-app');
+  let installPrompt;
+  window.addEventListener('beforeinstallprompt', event => {
+    event.preventDefault();
+    installPrompt = event;
+    install.hidden = false;
+  });
+  install.addEventListener('click', async () => {
+    if (!installPrompt) return;
+    await installPrompt.prompt();
+    installPrompt = null;
+    install.hidden = true;
+  });
+  window.addEventListener('appinstalled', () => { install.hidden = true; });
+  if ('serviceWorker' in navigator && !window.LowEndAndroid) {
+    navigator.serviceWorker.register('./sw.js').catch(error => console.warn('LOW END LAB offline:', error));
+  }
+
   window.addEventListener('pagehide', () => {
-    if (tone.oscillator) {
-      tone.oscillator.stop();
-      tone.oscillator.disconnect();
-    }
-    if (tone.gain) tone.gain.disconnect();
-    if (tone.context && tone.context.state !== 'closed') void tone.context.close();
-    window.cancelAnimationFrame(spectrum.frame);
-    spectrumSources.forEach(source => source.disconnect());
-    if (spectrum.context && spectrum.context.state !== 'closed') void spectrum.context.close();
-    tracks.forEach(track => {
-      URL.revokeObjectURL(track.sourceUrl);
-      if (track.outputUrl) URL.revokeObjectURL(track.outputUrl);
-    });
+    playback.close();
+    microphone.stop();
+    if (tone.context) void stopTone();
   });
 
-  updateToneFrequency(elements.toneFrequencyRange.value);
+  const saved = readStorage(SETTINGS_KEY, {});
+  const shared = Object.fromEntries(new URLSearchParams(location.search));
+  applySettings({ ...saved, ...shared });
+  renderHistory();
   updateControls();
   showBootScreen();
 })();
