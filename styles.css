@@ -186,6 +186,12 @@ h1 span { color: #c8f76a; }
 .switch-label input:checked::before { transform: translateX(15px); background: var(--accent); }
 .retune-mode { flex-wrap: wrap; margin-block: 4px; }
 .retune-mode select { max-width: 100%; font-size: 13px; }
+#retune-tip { padding: 10px 12px; background: var(--accent-soft); color: var(--ink); border-radius: 8px; line-height: 1.55; }
+#retune-tip strong { display: block; color: var(--accent); margin-bottom: 3px; }
+.motion-tools { margin: 10px 0; font-size: 13px; }
+.motion-tools label { display: flex; align-items: center; gap: 8px; }
+.motion-tools input { width: 110px; }
+.motion-tools output { min-width: 4ch; color: var(--accent); font-family: var(--mono); }
 .gain-value { display: flex; align-items: baseline; gap: 6px; margin: 7px 0 2px; color: var(--muted); font: 12px var(--mono); }
 .gain-value strong { color: var(--accent); font-size: 30px; letter-spacing: -.08em; }
 .range-scale { display: flex; justify-content: space-between; gap: 6px; color: var(--muted); font: 11px var(--mono); }

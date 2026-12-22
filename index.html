@@ -89,9 +89,17 @@
             <div class="tool-row" role="group" aria-label="Вид сабвуфера">
               <button class="tool-button" type="button" data-speaker-view="body" aria-pressed="true">Под углом</button>
               <button class="tool-button" type="button" data-speaker-view="cut" aria-pressed="false">В разрезе</button>
+              <button class="tool-button" type="button" data-speaker-view="leads" aria-pressed="false">Подводы</button>
               <button class="tool-button" type="button" data-speaker-view="front" aria-pressed="false">Спереди</button>
             </div>
             <button class="tool-button" id="excursion-demo" type="button" aria-pressed="false">Демо</button>
+          </div>
+          <div class="tool-row motion-tools">
+            <button type="button" class="tool-button" id="hold-motion" aria-pressed="false">Стоп-кадр</button>
+            <button type="button" class="tool-button" id="slow-motion" aria-pressed="false">В 4 раза медленнее</button>
+            <label>Масштаб <input id="speaker-zoom" type="range" min="90" max="200" value="100" step="5"></label>
+            <output id="zoom-value" for="speaker-zoom">100%</output>
+            <button type="button" class="tool-button" id="reset-camera">Сбросить вид</button>
           </div>
           <p class="extra-help">Движение замедлено. Модель и амплитуда хода приблизительные.</p>
         </details>
@@ -178,12 +186,13 @@
                 <label class="switch-label"><input id="mono-bass" type="checkbox" role="switch"><span>Свести низ в моно</span></label>
                 <label class="switch-label"><input id="retune-bass" type="checkbox" role="switch"><span>Перенастроить бас, если выбранная полоса слабая</span></label>
                 <label class="retune-mode" id="retune-options" hidden>Исходный бас
-                  <select class="bitrate-select" id="retune-mode">
+                  <select class="bitrate-select" id="retune-mode" aria-describedby="retune-tip">
                     <option value="add">Подмешать новый бас</option>
                     <option value="replace">Ослабить исходную доминирующую частоту</option>
                   </select>
                 </label>
-                <p class="extra-help">Создаёт бас в центре выбранной полосы, следуя динамике исходного низа.</p>
+                <p class="extra-help" id="retune-tip" hidden><strong>Рекомендуем начать с «Подмешать новый бас».</strong> Так ты сохранишь исходный бас и добавишь низ в выбранной полосе. Если одна нота гудит и забивает остальные, выбери «Ослабить исходную доминирующую частоту».</p>
+                <p class="extra-help" id="bass-target"></p>
               </div>
             </div>
 

@@ -677,6 +677,10 @@ import { setupExcursion } from './excursion.js';
     elements.sustainOutput.value = `${elements.sustain.value} ms`;
     elements.formatBadge.textContent = `MP3 · ${elements.bitrate.value} KBPS`;
     get('retune-options').hidden = !retuneBass.checked;
+    get('retune-tip').hidden = !retuneBass.checked;
+    get('bass-target').textContent = retuneBass.checked
+      ? `Если баса в полосе мало, добавится ${(selectedBand.low + selectedBand.high) / 2} Гц в ритме трека.`
+      : 'Включи перенастройку, если усиление почти не меняет звучание баса.';
     shareUrl.hidden = true;
     writeStorage(SETTINGS_KEY, settingsFromControls());
   }

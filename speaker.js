@@ -3,6 +3,44 @@ import * as T from './vendor/three.js';
 const turn = Math.PI * 2;
 const segments = 128;
 
+function braidedLeadMaterial() {
+  const tile = document.createElement('canvas');
+  tile.width = tile.height = 64;
+  const ctx = tile.getContext('2d');
+  ctx.fillStyle = '#795037';
+  ctx.fillRect(0, 0, 64, 64);
+  ctx.lineWidth = 6;
+  for (let row = 0; row < 8; row++) {
+    ctx.strokeStyle = row % 2 ? '#f5cb91' : '#c08c5f';
+    const y = row * 8;
+    for (let x = -16; x < 64; x += 16) {
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + 8, y + 8);
+      ctx.lineTo(x + 16, y);
+      ctx.stroke();
+    }
+  }
+  const map = new T.CanvasTexture(tile);
+  map.wrapS = T.RepeatWrapping;
+  map.repeat.x = 5;
+  map.colorSpace = T.SRGBColorSpace;
+  return new T.MeshStandardMaterial({map, roughness: .48, metalness: .34});
+}
+
+function leadGeometry(sign, z, stroke) {
+  const lug = Math.sqrt(34 ** 2 - z ** 2);
+  const path = new T.CatmullRomCurve3([
+    new T.Vector3(sign * 93, 10, z),
+    new T.Vector3(sign * 89, 15, z),
+    new T.Vector3(sign * 76, 20, z * 1.65),
+    new T.Vector3(sign * 58, 15 + stroke * .53, z * 1.8),
+    new T.Vector3(sign * 44, 11 + stroke * .85, z * 1.4),
+    new T.Vector3(sign * lug, 10 + stroke, z)
+  ]);
+  return new T.TubeGeometry(path, 36, 1.35, 10, false);
+}
+
 function finish(color, roughness, metalness = 0) {
   return new T.MeshStandardMaterial({ color, roughness, metalness, side: T.DoubleSide });
 }
@@ -102,6 +140,7 @@ function createModel() {
     screw.position.copy(recess.position);
     ribs.push({angle, parts:[support, recess, screw]});
   }
+  const braid = braidedLeadMaterial();
   for (const sign of [-1, 1]) {
     const mount = mesh(new T.BoxGeometry(15, 8, 24), casting);
     mount.position.set(sign * 91, 4, 0);
@@ -110,6 +149,17 @@ function createModel() {
       post.position.set(sign * 93, -9, z);
       const tip = mesh(new T.CylinderGeometry(4.4, 4.4, 3, 24), z > 0 ? finish(0xc92d28,.42) : black);
       tip.position.set(sign * 93, -17, z);
+      const lug = mesh(new T.CylinderGeometry(3, 3, 3.5, 20), steel);
+      lug.position.set(sign * 93, 9, z);
+      const solder = mesh(new T.SphereGeometry(2, 16, 10), steel, moving);
+      solder.position.set(sign * Math.sqrt(34 ** 2 - z ** 2), 10, z);
+      // Reuse the suspension's displacement so the terminal stays fixed
+      // while the solder joint follows the coil without rebuilding tubes.
+      const lead = leadGeometry(sign, z, 0);
+      const raised = leadGeometry(sign, z, 18);
+      lead.morphAttributes.position = [raised.attributes.position];
+      lead.morphAttributes.normal = [raised.attributes.normal];
+      suspension.push(mesh(lead, braid));
     }
   }
 
@@ -205,12 +255,17 @@ export function createSpeaker(canvas) {
   });
   return {
     view(name) {
-      model.setCut(name==='cut');
-      azimuth = name==='cut' ? Math.PI/4 : 0;
-      elevation = {front:1.5707,body:.43,cut:.18}[name];
+      model.setCut(name === 'cut' || name === 'leads');
+      azimuth = {front:0, body:0, cut:Math.PI/4, leads:.34}[name];
+      elevation = {front:1.5707,body:.43,cut:.18,leads:.08}[name];
       dirty = true;
     },
-    render(stroke) {
+    render(stroke, zoom = 1) {
+      if (camera.zoom !== zoom) {
+        camera.zoom = zoom;
+        camera.updateProjectionMatrix();
+        dirty = true;
+      }
       const width = Math.round(canvas.clientWidth * Math.min(devicePixelRatio,2));
       const height = Math.round(canvas.clientHeight * Math.min(devicePixelRatio,2));
       if (!width || !height) return;

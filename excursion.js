@@ -18,6 +18,25 @@ export function setupExcursion(toneSignal) {
   let amplitude = 0;
   let lastTime = 0;
   let previousText;
+  const hold = document.getElementById('hold-motion');
+  const slow = document.getElementById('slow-motion');
+  const zoom = document.getElementById('speaker-zoom');
+  let movement = 0;
+  for (const button of [hold, slow]) {
+    button.addEventListener('click', () => {
+      const active = button.getAttribute('aria-pressed') !== 'true';
+      button.setAttribute('aria-pressed', String(active));
+      if (button === hold) hold.textContent = active ? 'Продолжить' : 'Стоп-кадр';
+    });
+  }
+  zoom.addEventListener('input', () => {
+    document.getElementById('zoom-value').textContent = zoom.value + '%';
+  });
+  document.getElementById('reset-camera').addEventListener('click', () => {
+    zoom.value = '100';
+    zoom.dispatchEvent(new Event('input'));
+    speaker?.view(view);
+  });
 
   function draw(time) {
     if (!panel.open || !speaker) return;
@@ -33,10 +52,13 @@ export function setupExcursion(toneSignal) {
 
     const elapsed = Math.min(0.06, (time - lastTime) / 1000);
     lastTime = time;
-    phase = (phase + hz * TWO_PI * elapsed / 9) % TWO_PI;
-    amplitude += (strength - amplitude) * Math.min(elapsed * 12, 1);
-    const movement = reducedMotion.matches ? 0 : amplitude * Math.sin(phase) * 15;
-    speaker.render(movement);
+    if (hold.getAttribute('aria-pressed') !== 'true') {
+      const divisor = slow.getAttribute('aria-pressed') === 'true' ? 36 : 9;
+      phase = (phase + hz * TWO_PI * elapsed / divisor) % TWO_PI;
+      amplitude += (strength - amplitude) * Math.min(elapsed * 12, 1);
+      movement = reducedMotion.matches ? 0 : amplitude * Math.sin(phase) * 15;
+    }
+    speaker.render(movement, Number(zoom.value) / 100);
     animation = requestAnimationFrame(draw);
   }
 
@@ -67,6 +89,10 @@ export function setupExcursion(toneSignal) {
     panel.scrollIntoView({ block: 'nearest', behavior: reducedMotion.matches ? 'instant' : 'smooth' });
   });
   views.forEach(button => button.addEventListener('click', () => {
+    if (view === 'leads' || button.dataset.speakerView === 'leads') {
+      zoom.value = button.dataset.speakerView === 'leads' ? '175' : '100';
+      zoom.dispatchEvent(new Event('input'));
+    }
     view = button.dataset.speakerView;
     speaker?.view(view);
     views.forEach(item => item.setAttribute('aria-pressed', String(item === button)));
