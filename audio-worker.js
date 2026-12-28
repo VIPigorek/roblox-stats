@@ -89,7 +89,7 @@ function fft(real, imaginary) {
 }
 
 function measure(channels, sampleCount, gain = 1) {
-  const power = new Float64Array(Math.ceil(140 / BIN_WIDTH));
+  const power = new Float64Array(Math.ceil(151 / BIN_WIDTH));
   const real = new Float64Array(FFT_SIZE);
   const imaginary = new Float64Array(FFT_SIZE);
   let windows = 0;
@@ -126,6 +126,62 @@ function bandPower(power, low, high) {
   return total;
 }
 
+// All bins used for both comparisons come from the same measured spectrum.
+function bassStats(power, low, high) {
+  let totalBass=0,outside=0;
+  const first=Math.ceil(20/BIN_WIDTH),last=Math.floor(150/BIN_WIDTH);
+  const targetFirst=Math.ceil(low/BIN_WIDTH),targetLast=Math.floor(high/BIN_WIDTH);
+  for(let bin=first;bin<=last&&bin<power.length;bin++){
+    totalBass+=power[bin];
+    if(bin<targetFirst||bin>targetLast)outside+=power[bin];
+  }
+  return {outside,totalBass};
+}
+function outputTrimDb(value){
+  return typeof value==='number'&&Number.isFinite(value)?Math.max(0,Math.min(24,value)):0;
+}
+const SCREW_SPEED=431/500;
+// Band-limited interpolation: exact rational phases, normalized 40-tap
+// Blackman-windowed sinc. Pitch/tempo varispeed, NOT time-stretch.
+function screwChannels(channels){
+  const count=channels[0].length;
+  if(!count)return channels;
+  const half=20,phases=500,numerator=431;
+  const weights=new Float64Array(phases*half*2);
+  const sinc=x=>Math.abs(x)<1e-12?1:Math.sin(Math.PI*x)/(Math.PI*x);
+  for(let phase=0;phase<phases;phase++){
+    let sum=0;
+    const frac=phase/phases,row=phase*half*2;
+    for(let tap=0;tap<2*half;tap++){
+      const x=tap-half+1-frac;
+      const window=.42+.5*Math.cos(Math.PI*x/half)+.08*Math.cos(2*Math.PI*x/half);
+      const w=window*.96*sinc(.96*x);
+      weights[row+tap]=w;sum+=w;
+    }
+    for(let tap=0;tap<2*half;tap++)weights[row+tap]/=sum;
+  }
+  const length=Math.max(1,Math.round(count/SCREW_SPEED));
+  const output=channels.map(()=>new Float32Array(length));
+  // Identical stereo phase/weights preserve relative timing.
+  let index=0,phase=0;
+  for(let i=0;i<length;i++){
+    const row=phase*2*half,start=index-half+1;
+    const interior=start>=0&&start+2*half<=count;
+    for(let channel=0;channel<channels.length;channel++){
+      const input=channels[channel];let sum=0;
+      if(interior){
+        for(let tap=0;tap<2*half;tap++)sum+=input[start+tap]*weights[row+tap];
+      }else{
+        for(let tap=0;tap<2*half;tap++)sum+=input[Math.min(count-1,Math.max(0,start+tap))]*weights[row+tap];
+      }
+      output[channel][i]=sum;
+    }
+    phase+=numerator;
+    if(phase>=phases){phase-=phases;index++;}
+    if(i%(2*RATE)===0)progress(13+9*i/length,'Замедляем исходную запись…');
+  }
+  return output;
+}
 function findBass(power, settings, targetPower) {
   if (!settings.retune) return null;
   let strongest = 0;
@@ -185,6 +241,133 @@ function bassTimeline(channels, settings) {
     notes.push(note);
   }
   return notes;
+}
+
+// Estimate actual dominant low notes on overlapping, anti-aliased windows.
+function smartBassTimeline(channels){
+  const samples=channels.map(channel=>{
+    const down=new Float32Array(Math.ceil(channel.length/DECIMATION));
+    const a=filter('lowpass',190),b=filter('lowpass',190),c=filter('lowpass',190),d=filter('lowpass',190);
+    for(let i=0;i<channel.length;i++){
+      const value=d(c(b(a(channel[i]))));if(i%DECIMATION===0)down[i/DECIMATION]=value;
+    }
+    return down;
+  });
+  const real=new Float64Array(FFT_SIZE),imag=new Float64Array(FFT_SIZE);
+  const power=new Float64Array(Math.ceil(160/BIN_WIDTH));
+  const size=320,win=Float64Array.from({length:size},(_,i)=>.5-.5*Math.cos(2*Math.PI*i/(size-1)));
+  const notes=[];
+  const minBin=Math.ceil(20/BIN_WIDTH),maxBin=Math.floor(150/BIN_WIDTH);
+  for(let start=0;start<channels[0].length;start+=HOP){
+    const offset=Math.round((start+HOP/2)/DECIMATION)-Math.floor(size/2);
+    power.fill(0);
+    for(const channel of samples){
+      real.fill(0);imag.fill(0);
+      for(let i=0;i<size;i++)real[i]=(channel[offset+i]||0)*win[i];
+      fft(real,imag);
+      for(let bin=minBin-1;bin<=maxBin+1;bin++)power[bin]+=real[bin]**2+imag[bin]**2;
+    }
+    let peakBin=minBin,total=0;
+    for(let bin=minBin;bin<=maxBin;bin++){
+      total+=power[bin];if(power[bin]>power[peakBin])peakBin=bin;
+    }
+    // A lower fundamental only if independently present and strong enough.
+    for(const ratio of [3,2]){
+      const expected=peakBin/ratio;
+      if(expected<minBin+1)continue;
+      const width=Math.max(2,Math.round(expected*.035));
+      let candidate=Math.round(expected);
+      for(let bin=Math.max(minBin,candidate-width);bin<=Math.min(maxBin,candidate+width);bin++){
+        if(power[bin]>power[candidate])candidate=bin;
+      }
+      if(power[candidate]>=power[peakBin]*.35&&power[candidate]>=power[candidate-1]&&power[candidate]>=power[candidate+1]){
+        peakBin=candidate;break;
+      }
+    }
+    let neighborhood=0;
+    const radius=Math.ceil(5/BIN_WIDTH);
+    for(let bin=Math.max(minBin,peakBin-radius);bin<=Math.min(maxBin,peakBin+radius);bin++)neighborhood+=power[bin];
+    if(neighborhood/(size*size*channels.length)<2.5e-6||neighborhood<.20*total){notes.push(0);continue;}
+    // Sub-bin interpolation limits FFT-bin pitch jitter.
+    const a=Math.log(Math.max(1e-30,power[peakBin-1])),b=Math.log(Math.max(1e-30,power[peakBin])),c=Math.log(Math.max(1e-30,power[peakBin+1]));
+    const divisor=a-2*b+c;
+    const shift=divisor<0?Math.max(-.5,Math.min(.5,.5*(a-c)/divisor)):0;
+    notes.push(Math.min(150,Math.max(20,(peakBin+shift)*BIN_WIDTH)));
+  }
+  return notes;
+}
+// Compress real note intervals onto the selected band, preserving interval
+// direction and as much logarithmic spacing as the requested band allows.
+function mapSmartNotes(notes,settings,center){
+  const valid=notes.filter(x=>Number.isFinite(x)&&x>0).sort((a,b)=>a-b);
+  if(!valid.length)return notes.map(()=>0);
+  const middle=valid[Math.floor((valid.length-1)/2)];
+  const low=Math.min(center,Math.max(20,Number.isFinite(settings.low)?settings.low:center-2));
+  const high=Math.max(center,Math.min(150,Number.isFinite(settings.high)?settings.high:center+2));
+  const below=Math.log(middle/valid[Math.floor((valid.length-1)*.10)]);
+  const above=Math.log(valid[Math.ceil((valid.length-1)*.90)]/middle);
+  const lowerRoom=Math.log(center/low),upperRoom=Math.log(high/center);
+  const scale=Math.min(1,below>1e-6&&lowerRoom>0?lowerRoom/below:1,above>1e-6&&upperRoom>0?upperRoom/above:1);
+  return notes.map(note=>note>0?Math.min(high,Math.max(low,center*Math.exp(Math.log(note/middle)*scale))):0);
+}
+// Low-band onset timing, not stem separation. Independent stereo energy
+// avoids phase cancellation; short RMS blocks + refractory suppress sine-cycle
+// retriggers. The full input is available offline, so we can also fade a
+// resonant tail before the next detected attack rather than after it arrives.
+function detectBassEvents(channels) {
+  const block=Math.round(RATE*.005);
+  const filters=channels.map(()=>{
+    const high=filter('highpass',18), low1=filter('lowpass',160), low2=filter('lowpass',160);
+    return x=>low2(low1(high(x)));
+  });
+  const faster=Math.exp(-block/(RATE*.012)),slower=Math.exp(-block/(RATE*.085));
+  const events=[];
+  let fast=0,slow=0,last=-Infinity;
+  for(let start=0;start<channels[0].length;start+=block){
+    const end=Math.min(channels[0].length,start+block);
+    let sum=0;
+    for(let i=start;i<end;i++)for(let ch=0;ch<channels.length;ch++){
+      const x=filters[ch](channels[ch][i]);sum+=x*x;
+    }
+    const e=sum/((end-start)*channels.length),previous=fast;
+    fast=faster*fast+(1-faster)*e;
+    slow=slower*slow+(1-slower)*e;
+    if(fast>1.5e-5&&fast>2.45*slow&&fast>previous*1.075&&start-last>=RATE*.080){
+      // Include the beginning of the attack rather than starting protection
+      // only at the slower RMS threshold crossing.
+      events.push(Math.max(0,start-2*block));
+      last=start;
+    }
+  }
+  return events;
+}
+function smooth01(value) {
+  const x=Math.max(0,Math.min(1,value));
+  return x*x*(3-2*x);
+}
+function transientBlend(sinceMs){
+  if(sinceMs<0||sinceMs>=78)return 0;
+  if(sinceMs<5)return smooth01(sinceMs/5);
+  if(sinceMs<=34)return 1;
+  return 1-smooth01((sinceMs-34)/44);
+}
+function eventGapMs(events,cursor){
+  if(cursor>=0&&cursor+1<events.length)return (events[cursor+1]-events[cursor])*1000/RATE;
+  if(cursor>0)return (events[cursor]-events[cursor-1])*1000/RATE;
+  if(events.length>1)return (events[1]-events[0])*1000/RATE;
+  return Infinity;
+}
+function adaptSustainMs(cap,gap) {
+  const base=Math.max(0,Number(cap)||0);
+  return Number.isFinite(gap)?Math.min(base,Math.max(14,gap*.38)):base;
+}
+function adaptReleaseMs(cap,gap) {
+  const base=Math.max(15,Number(cap)||110);
+  return Number.isFinite(gap)?Math.min(base,Math.max(15,gap*.24)):base;
+}
+function adaptiveWetMask(sinceMs,untilMs) {
+  // At the new attack the previous resonators have already faded to zero.
+  return smooth01(sinceMs/27)*smooth01(untilMs/24);
 }
 
 function makeTail(settings) {
@@ -318,6 +501,145 @@ function render(left, right, settings, sourceHz, notes) {
   return { output, gain: peak > CEILING ? CEILING / peak : 1 };
 }
 
+// Reference bass: selective redistribution, not a broadband loudness boost.
+// Keep the original rhythm/tempo, unless the caller explicitly selects a slower mode.
+function renderReference(left, right, settings, smartNotes = null, bassEvents = null) {
+  const center = Math.max(20, Math.min(100, Number(settings.center) || 33));
+  const strength = Math.max(0, Math.min(1.5, (settings.synth ?? 150) / 100)) * 10 ** ((Math.max(0, Math.min(12, settings.gain ?? 12)) - 12) / 20);
+  const remove = Math.max(0, Math.min(1, (settings.remove ?? 100) / 100));
+  const attack = Math.exp(-1 / (RATE * Math.max(5, settings.attack ?? 15) / 1000));
+  const release = Math.exp(-1 / (RATE * Math.max(15, settings.release ?? 110) / 1000));
+  const protect=settings.transients===true, adaptive=settings.adaptiveTail===true;
+  const points=(protect||adaptive)?(bassEvents||detectBassEvents([left,right])):null;
+  const ceiling = CEILING;
+  const length = left.length + Math.ceil(Math.max(0, settings.sustainMs ?? 120) * RATE / 1000);
+  const output = [new Float32Array(length), new Float32Array(length)];
+  function detector() {
+    const low1 = filter('lowpass', 145);
+    const low2 = filter('lowpass', 145);
+    const high = filter('highpass', smartNotes ? 15 : Math.max(15, center * .68));
+    return x => low2(low1(high(x)));
+  }
+  function suppress() {
+    // Cascaded, bounded peaking cuts suppress the original bass selectively;
+    // frequencies substantially above the bass region remain near unity.
+    const cuts = [1.55, 2.25, 3.2].map((factor, i) =>
+      filter('peak', Math.min(160, center * factor), [1.1, 1, 1.15][i],
+        -[8, 7, 4][i] * remove));
+    const below = settings.subsonic ? filter('highpass', Math.max(1, Math.min(center-5, settings.subsonic))) : x => x;
+    return x => below(cuts[2](cuts[1](cuts[0](x))));
+  }
+  const dl = detector(), dr = detector(), sl = suppress(), sr = suppress();
+  const nativeL = filter('bandpass', center, Math.max(2, center / Math.max(4, settings.high - settings.low)));
+  const nativeR = filter('bandpass', center, Math.max(2, center / Math.max(4, settings.high - settings.low)));
+  const monoCut = Math.min(180, Math.max(5, settings.monoHz || 105));
+  const sideHigh1 = filter('highpass', monoCut), sideHigh2 = filter('highpass', monoCut);
+  const midLow1 = filter('lowpass', monoCut), midLow2 = filter('lowpass', monoCut);
+  const midHigh1 = filter('highpass', monoCut), midHigh2 = filter('highpass', monoCut);
+  const cut = filter('highpass', Math.max(1, Math.min(center-5, settings.subsonic || 13)));
+  const tailSettings={...settings,low:Math.max(18,center-2),high:center+2};
+  let cursor=-1;
+  let gap=points?eventGapMs(points,cursor):Infinity;
+  let tail=makeTail(adaptive?{...tailSettings,sustainMs:adaptSustainMs(settings.sustainMs,gap)}:tailSettings);
+  let currentRelease=adaptive?Math.exp(-1/(RATE*adaptReleaseMs(settings.release??110,gap)/1000)):release;
+  // Restore only the part of the low-frequency signal removed by suppress().
+  // The unfiltered mids/highs and stereo placement still follow the existing path.
+  const restoreL=protect?filter('lowpass',205):null;
+  const restoreR=protect?filter('lowpass',205):null;
+  const compressorAttack = Math.exp(-1 / (RATE * .004)), compressorRelease = Math.exp(-1 / (RATE * .12));
+  let energy = 0, onTarget = 0, compression = 1, peak = 0, phase = 0;
+  // Unlike a static oscillator, drive this from actual low-frequency energy.
+  // Existing energy already near the chosen frequency is discounted to avoid doubling.
+  const omega = 2 * Math.PI * center / RATE;
+  let frequency=smartNotes?smartNotes.find(Boolean)||center:center;
+  let desiredFrequency=frequency,noteGate=0,desiredGate=0;
+  const pitchSmooth=Math.exp(-1/(RATE*.028));
+  const gateOpen=Math.exp(-1/(RATE*.018)),gateClose=Math.exp(-1/(RATE*.085));
+  for (let i=0; i<length; i++) {
+    let preserve=0,wetMask=1;
+    if(points){
+      if(cursor+1<points.length&&i>=points[cursor+1]){
+        cursor++;
+        if(adaptive){
+          gap=eventGapMs(points,cursor);
+          // The old tail has faded before this boundary. Restart its
+          // resonators rather than letting an old note ring into the attack.
+          tail=makeTail({...tailSettings,sustainMs:adaptSustainMs(settings.sustainMs,gap)});
+          currentRelease=Math.exp(-1/(RATE*adaptReleaseMs(settings.release??110,gap)/1000));
+        }
+      }
+      const since=cursor<0?Infinity:(i-points[cursor])*1000/RATE;
+      const until=cursor+1>=points.length?Infinity:(points[cursor+1]-i)*1000/RATE;
+      if(protect)preserve=transientBlend(since);
+      if(adaptive)wetMask=adaptiveWetMask(since,until);
+    }
+    if(smartNotes&&i%HOP===0){
+      const note=smartNotes[i/HOP]||0;desiredGate=note>0?1:0;
+      if(note>0)desiredFrequency=note;
+    }
+    if(smartNotes){
+      frequency=desiredFrequency+(frequency-desiredFrequency)*pitchSmooth;
+      const detectorSpeed=desiredGate>noteGate?gateOpen:gateClose;
+      noteGate=desiredGate+(noteGate-desiredGate)*detectorSpeed;
+    }
+    const a=left[i]||0, b=right[i]||0;
+    const x=dl(a), y=dr(b), u=nativeL(a), v=nativeR(b);
+    const e=(x*x+y*y)/2, ne=(u*u+v*v)/2;
+    const coeff=e>energy?attack:currentRelease;
+    energy=coeff*energy+(1-coeff)*e;
+    onTarget=coeff*onTarget+(1-coeff)*ne;
+    const novel=Math.max(0,energy-.7*onTarget);
+    const rms=Math.sqrt(novel);
+    const requested=Math.max(0,rms-.0025)*2.15*strength*(smartNotes?noteGate:1)*(protect?1-.65*preserve:1);
+    // Soft saturation caps the synthetic component before the output compressor.
+    const bass=cut(Math.sin(phase)*.7*Math.tanh(requested/.7));
+    phase+=smartNotes?2*Math.PI*frequency/RATE:omega;
+    if(phase>=2*Math.PI) phase-=2*Math.PI;
+    let l=sl(a), r=sr(b);
+    if(protect){
+      // Track the removed component continuously so the filters are already
+      // primed when a short attack arrives. Do not duplicate the whole mix.
+      const dryL=restoreL(a-l),dryR=restoreR(b-r);
+      l+=.85*preserve*dryL;r+=.85*preserve*dryR;
+    }
+    if(settings.mono!==false) {
+      const mid=(l+r)/2;
+      const aligned=midLow2(midLow1(mid))+midHigh2(midHigh1(mid));
+      const side=sideHigh2(sideHigh1((l-r)/2));
+      l=aligned+side; r=aligned-side;
+    }
+    const wet=tail((l+r)/2 + bass)*wetMask;
+    l+=bass+wet; r+=bass+wet;
+    const level=Math.max(Math.abs(l),Math.abs(r));
+    const threshold=.75;
+    const desired=level>threshold?(threshold/level)**.85:1;
+    const c=desired<compression?compressorAttack:compressorRelease;
+    compression=c*compression+(1-c)*desired;
+    output[0][i]=l*compression;output[1][i]=r*compression;
+    peak=Math.max(peak,Math.abs(output[0][i]),Math.abs(output[1][i]));
+    if(i%(2*RATE)===0) progress(24+i/length*37,'Перестраиваем бас по референсу…');
+  }
+  // Short look-ahead peak control: recover gain between transients rather than
+  // turning the whole recording down for one rare peak. A conservative -2 dBFS
+  // sample ceiling also leaves room for MP3 reconstruction overshoot.
+  const block = Math.max(1, Math.round(RATE * .004));
+  const peaks = new Float32Array(Math.ceil(length / block));
+  for (let i=0;i<length;i++) {
+    const j=Math.floor(i/block);
+    peaks[j]=Math.max(peaks[j],Math.abs(output[0][i]),Math.abs(output[1][i]));
+  }
+  let limiting=1;
+  const recovery=Math.exp(-1/(RATE*.055));
+  for(let i=0;i<length;i++) {
+    const j=Math.floor(i/block);
+    const upcoming=Math.max(peaks[j],peaks[j+1]||0);
+    const target=upcoming>0?Math.min(1,ceiling/upcoming):1;
+    limiting=target<limiting?target:target+(limiting-target)*recovery;
+    for(const channel of output) channel[i]*=limiting;
+  }
+  return {output,gain:1};
+}
+
 function toInt16(sample) {
   return Math.round(sample * (sample < 0 ? 32768 : 32767));
 }
@@ -354,19 +676,40 @@ self.onmessage = ({ data: { channels, settings, measurement } }) => {
     if (measurement) {
       const { offset, sampleCount, low, high } = measurement;
       const aligned = channels.map(channel => channel.subarray(offset, offset + sampleCount));
-      const after = bandPower(measure(aligned, sampleCount), low, high);
-      self.postMessage({ after });
+      const power = measure(aligned, sampleCount);
+      const after = bandPower(power, low, high);
+      self.postMessage({after,...bassStats(power,low,high)});
       return;
     }
-    const [left, right] = channels;
+    const originalSamples=channels[0].length;
+    const reference = settings.reference === true || settings.retune === 'reference';
+    const smart = reference && settings.smart === true;
+    const speed = reference && settings.screwed === true ? SCREW_SPEED : 1;
     progress(12, 'Измеряем исходный бас…');
-    const power = measure(channels, left.length);
-    const before = bandPower(power, settings.low, settings.high);
-    const notes = settings.retune === 'replace' ? bassTimeline(channels, settings) : null;
-    const sourceHz = notes ? notes.find(Boolean) : findBass(power, settings, before);
-    const { output, gain } = render(left, right, settings, sourceHz, notes);
-    const blob = encode(output, gain, settings.bitrate);
-    self.postMessage({ blob, before, sourceHz, samples: left.length, outputSamples: output[0].length });
+    const originalPower=measure(channels,originalSamples);
+    const before=bandPower(originalPower,settings.low,settings.high);
+    const originalStats=bassStats(originalPower,settings.low,settings.high);
+    const working=speed===1?channels:screwChannels(channels);
+    const [left,right]=working;
+    const power=speed===1?originalPower:measure(working,left.length);
+    const beforeTempo=speed!==1?bandPower(power,settings.low,settings.high):undefined;
+    const tempoStats=speed!==1?bassStats(power,settings.low,settings.high):null;
+    const notes=!reference&&settings.retune==='replace'?bassTimeline(working,settings):null;
+    const sourceNotes=smart?smartBassTimeline(working):null;
+    const targetNotes=smart?mapSmartNotes(sourceNotes,settings,Math.max(20,Math.min(100,Number(settings.center)||33))):null;
+    const bassEvents=reference&&(settings.transients===true||settings.adaptiveTail===true)?detectBassEvents(working):null;
+    const sourceHz=sourceNotes?Math.round(sourceNotes.find(Boolean)||0)||null:notes?notes.find(Boolean):findBass(power,settings,speed!==1?beforeTempo:before);
+    const {output,gain}=reference?renderReference(left,right,settings,targetNotes,bassEvents):render(left,right,settings,sourceHz,notes);
+    const trim=outputTrimDb(settings.outputTrimDb);
+    const blob=encode(output,gain*10**(-trim/20),settings.bitrate);
+    self.postMessage({
+      blob,before,beforeOutside:originalStats.outside,beforeTotalBass:originalStats.totalBass,
+      ...(speed!==1?{beforeProcessedTempo:beforeTempo,beforeProcessedTempoOutside:tempoStats.outside,beforeProcessedTempoTotalBass:tempoStats.totalBass}:{}),
+      sourceHz,speed,originalSamples,samples:left.length,outputSamples:output[0].length,
+      ...(smart?{smartDetectedWindows:sourceNotes.filter(Boolean).length}:{}),
+      ...(bassEvents?{detectedBassEvents:bassEvents.length}:{}),
+      outputTrimDb:trim
+    });
   } catch (error) {
     self.postMessage({ error: error.message || 'Ошибка обработки аудио.' });
   }

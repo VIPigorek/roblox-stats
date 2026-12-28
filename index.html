@@ -11,7 +11,8 @@
     <link rel="apple-touch-icon" href="./icon-192.png">
     <link rel="stylesheet" href="./styles.css">
     <script src="./app.js" type="module"></script>
-  </head>
+    <link rel="stylesheet" href="./analysis-tools.css">
+<link rel="stylesheet" href="studio.css"></head>
   <body>
     <div class="app-shell">
       <header class="topbar">
@@ -19,7 +20,7 @@
           <span class="brand-icon" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
           <span class="brand-wordmark">LOW END <b>LAB</b></span>
         </a>
-        <div class="topbar-actions">
+        <nav><button>Генератор</button><button>Обработка</button><button>Анализ</button></nav><div class="topbar-actions">
           <a class="header-link" id="android-download" href="https://github.com/VIPigorek/roblox-stats/releases/latest/download/LOW-END-LAB.apk">APK <span aria-hidden="true">↓</span><span class="sr-only"> для Android</span></a>
           <button class="tool-button" id="install-app" type="button" hidden>Установить</button>
           <button class="tool-button" id="theme-toggle" type="button" aria-pressed="false">Светлая тема</button>
@@ -44,7 +45,7 @@
             <div class="visual-grid" aria-hidden="true"></div>
             <div class="spectrum-heading">
               <h2 class="spectrum-title">Спектр баса</h2>
-              <span class="spectrum-live"><i></i> LIVE</span>
+              <span class="spectrum-live"><i></i> СПЕКТР</span>
             </div>
             <div class="spectrum-display" id="spectrum-display" role="img" aria-label="Низкочастотный спектр. Включи воспроизведение трека, чтобы увидеть активные частоты.">
               <div class="spectrum-bars" id="spectrum-bars">
@@ -62,7 +63,7 @@
                 <span class="spectrum-column" data-frequency="70"><i></i><small>70</small></span>
                 <span class="spectrum-column" data-frequency="100"><i></i><small>100</small></span>
               </div>
-              <div class="spectrum-axis"><span>Hz</span><span>НИЗКИЕ ЧАСТОТЫ →</span></div>
+              <div class="spectrum-axis"><span>Гц</span><span>НИЗКИЕ ЧАСТОТЫ →</span></div>
             </div>
             <div class="spectrum-status" id="spectrum-status" role="status" aria-live="polite">Включи трек для живого спектра</div>
             <div class="spectrum-controls">
@@ -104,7 +105,7 @@
             <output id="zoom-value" for="speaker-zoom">100%</output>
             <button type="button" class="tool-button" id="reset-camera">Сбросить вид</button>
           </div>
-          <p class="extra-help">Движение замедлено. Модель и амплитуда хода приблизительные.</p>
+          <p class="extra-help">Визуализация цифрового баса: тон — замедленная фаза, трек — огибающая. Ход условный, не измерение мм/SPL.</p>
         </details>
 
         <details class="tone-generator" id="tone-generator">
@@ -117,7 +118,7 @@
             </summary>
             <div class="tone-control-row">
               <button class="tone-step" id="tone-step-down" type="button" aria-label="Уменьшить частоту на 1 герц">−1</button>
-              <div class="tone-readout"><output id="tone-frequency" for="tone-frequency-range">34</output><span>Hz</span></div>
+              <div class="tone-readout"><output id="tone-frequency" for="tone-frequency-range">34</output><span>Гц</span></div>
               <button class="tone-step" id="tone-step-up" type="button" aria-label="Увеличить частоту на 1 герц">+1</button>
               <button class="tone-toggle" id="tone-toggle" type="button" aria-pressed="false"><span aria-hidden="true">▶</span> Включить тон</button>
             </div>
@@ -126,10 +127,11 @@
             <div class="range-scale tone-range-scale"><span>20 Hz</span><span>60 Hz</span></div>
             <div class="tone-bottom">
               <div class="tone-volume">
-                <label for="tone-volume-range">Громкость тона <output id="tone-volume-output" for="tone-volume-range">5%</output></label>
-                <input id="tone-volume-range" type="range" min="1" max="20" step="1" value="5">
+                <label for="tone-volume-range">Уровень сигнала <output id="tone-volume-output" for="tone-volume-range">5% · −26.0 dBFS</output></label>
+                <input id="tone-volume-range" aria-describedby="tone-level-help" type="range" min="0" max="90" step="1" value="5">
+                <p id="tone-level-help" class="extra-help">Старт до 5%, максимум 90%. dBFS — уровень цифрового сигнала, не мощность усилителя.</p>
               </div>
-              <p class="tone-safety" id="tone-status" role="status" aria-live="polite">Начинай с небольшой громкости. Генератор не измеряет короб — оцени отклик на слух.</p>
+              <p class="tone-safety" id="tone-status" role="status" aria-live="polite">При запуске до 5%, затем повышай постепенно. Максимум 90% цифрового сигнала, не мощность усилителя. При дребезге или искажениях останови тон.</p>
             </div>
             <div class="mic-tools">
               <button class="tool-button" id="mic-toggle" type="button" aria-pressed="false">Включить замер с микрофона</button>
@@ -158,10 +160,22 @@
           </div>
           <div class="workspace-grid">
           <div class="workspace-settings">
-          <div class="preset-row tool-row" role="group" aria-label="Пресеты баса">
-            <button type="button" class="tool-button" data-preset="light">Лёгкий бас</button>
-            <button type="button" class="tool-button" data-preset="medium">Средний бас</button>
-            <button type="button" class="tool-button" data-preset="heavy">Жёсткий бас</button>
+          <section class="quick-config setting-card" aria-labelledby="quick-title">
+            <div class="setting-heading"><div><h3 id="quick-title">Быстрая обработка</h3><p>Два выбора — частота и режим. Ручная настройка не нужна.</p></div></div>
+            <div class="quick-step"><span>1</span><strong>Целевая частота, Гц</strong></div>
+            <div class="quick-frequencies" id="quick-frequencies" role="group" aria-label="Целевая частота от 20 до 60 Гц"></div>
+            <div class="quick-step"><span>2</span><strong>Режим обработки</strong></div>
+            <div class="preset-row quick-modes" role="group" aria-label="Режим обработки">
+              <button type="button" class="tool-button quick-mode" data-preset="light" aria-pressed="false"><strong>Мягкий</strong><small>Без переноса нот</small></button>
+              <button type="button" class="tool-button quick-mode" data-preset="medium" aria-pressed="false"><strong>Средний</strong><small>Подмешать новый бас</small></button>
+              <button type="button" class="tool-button quick-mode" data-preset="reference" aria-pressed="false"><strong>По примеру</strong><small>Глубокая замена баса · исходный темп</small></button>
+              <button type="button" class="tool-button quick-mode" data-preset="heavy" aria-pressed="false"><strong>Мощный</strong><small>Сильная замена низа</small></button>
+              <button type="button" class="tool-button quick-mode" data-preset="smart" aria-pressed="false"><strong>Умный ребасс</strong><small>Движение нот, атака бочки, адаптивный хвост · исходный темп</small></button>
+              <button type="button" class="tool-button quick-mode" data-preset="screwed" aria-pressed="false"><strong>Screwed</strong><small>Умный ребасс с атакой и хвостом · темп и высота 86,2%</small></button>
+            </div>
+            <p class="quick-status" id="quick-status" aria-live="polite"></p>
+          </section>
+          <div class="tool-row preset-share">
             <button type="button" class="tool-button" id="share-settings">Поделиться настройками</button>
           </div>
           <input class="share-url" id="share-url" type="url" aria-label="Ссылка на текущие настройки" readonly hidden>
@@ -194,6 +208,13 @@
                     <option value="replace">Ослабить исходную доминирующую частоту</option>
                   </select>
                 </label>
+                <label class="switch-label" id="reference-option" hidden><input id="reference-bass" type="checkbox" role="switch"><span>Глубокий ребасс по примеру</span></label>
+                <div id="reference-advanced" hidden>
+                  <label class="switch-label"><input id="smart-bass" type="checkbox" role="switch"><span>Умный ребасс: движение басовых нот в заданной полосе</span></label>
+                  <label class="switch-label"><input id="screwed-bass" type="checkbox" role="switch"><span>Screwed: скорость 86,2% (темп и высота снижены)</span></label>
+                  <label class="switch-label"><input id="transient-bass" type="checkbox" role="switch"><span>Разделить удар и бас: сохранить атаку бочки</span></label>
+                  <label class="switch-label"><input id="adaptive-tail" type="checkbox" role="switch"><span>Адаптивный хвост: сокращать затухание перед следующим ударом</span></label>
+                </div>
                 <p class="extra-help" id="retune-tip" hidden><strong>Рекомендуем начать с «Подмешать новый бас».</strong> Так ты сохранишь исходный бас и добавишь низ в выбранной полосе. Если одна нота гудит и забивает остальные, выбери «Ослабить исходную доминирующую частоту».</p>
                 <p class="extra-help" id="bass-target"></p>
               </div>
@@ -320,3 +341,4 @@
     </div>
   </body>
 </html>
+

@@ -30,7 +30,7 @@ jobs:
       - name: Prepare site files
         run: |
           mkdir -p _site/vendor
-          cp index.html styles.css app.js audio-worker.js playback.js microphone.js excursion.js favicon.svg _site/
+          cp index.html styles.css studio.css analysis-tools.js analysis-tools.css app.js audio-worker.js playback.js microphone.js excursion.js favicon.svg _site/
           cp manifest.json sw.js icon-192.png icon-512.png sundown-angle.png speaker.js _site/
           cp vendor/three.js vendor/three-LICENSE.txt vendor/lame.min.js vendor/lamejs-LICENSE.txt _site/vendor/
       - name: Upload site
@@ -40,3 +40,4 @@ jobs:
       - name: Deploy
         id: deployment
         uses: actions/deploy-pages@v4
+

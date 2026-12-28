@@ -1,6 +1,7 @@
+import { mountAnalysisTools } from './analysis-tools.js';
 import { Playback, SAMPLE_RATE, analyserPower, db, decodeAudio, mp3Offset, stereoChannels } from './playback.js';
 import { setupMicrophone } from './microphone.js';
-import { setupExcursion } from './excursion.js';
+import { setupExcursion, retargetToneMotion } from './excursion.js';
 
 (() => {
   'use strict';
@@ -12,11 +13,19 @@ import { setupExcursion } from './excursion.js';
   const SETTINGS_KEY = 'low-end-lab.settings';
   const HISTORY_KEY = 'low-end-lab.history';
   const THEME_KEY = 'low-end-lab.theme';
+  // Complete, deterministic profiles: a previous advanced-setting session cannot leak into a preset.
+  const REFERENCE_PROFILE = { reference: true, gain: 12, attenuation: 0, sustainMs: 125, mono: true, monoHz: 120, retune: 'replace', width: 100, synth: 150, remove: 100, attack: 15, release: 110, wet: 50 };
   const PRESETS = {
-    light: { gain: 3, attenuation: 0, sustainMs: 0 },
-    medium: { gain: 6, attenuation: 2, sustainMs: 100 },
-    heavy: { gain: 10, attenuation: 4, sustainMs: 250 }
+    light: { gain: 3, attenuation: 0, sustainMs: 0, mono: false, retune: '', width: 125 },
+    medium: { gain: 6, attenuation: 0, sustainMs: 100, mono: true, retune: 'add', width: 100, synth: 85, attack: 25, release: 85, wet: 65 },
+    heavy: { gain: 10, attenuation: 2, sustainMs: 250, mono: true, retune: 'replace', width: 80, synth: 130, remove: 85, attack: 20, release: 115, wet: 100 },
+    reference: REFERENCE_PROFILE,
+    smart: { ...REFERENCE_PROFILE, smart: true, transients: true, adaptiveTail: true },
+    screwed: { ...REFERENCE_PROFILE, smart: true, screwed: true, transients: true, adaptiveTail: true }
   };
+  const PRESET_NAMES = { light: 'Мягкий', medium: 'Средний', heavy: 'Мощный', reference: 'Ребасс по примеру', smart: 'Умный ребасс', screwed: 'Screwed · 86,2%' };
+  const TONE_MAX_PERCENT = 90;
+  const TONE_START_MAX_PERCENT = 5;
   const SPECTRUM_FREQUENCIES = [23, 26, 29, 31, 33, 35, 37, 39, 41, 46, 55, 70, 100];
   const processingBands = [
     { low: 23, high: 26 },
@@ -73,7 +82,8 @@ import { setupExcursion } from './excursion.js';
     processAll: document.getElementById('process-all')
   };
   const tracks = [];
-  const tone = { context: null, oscillator: null, gain: null };
+  let analysisTools;
+  const tone = { context: null, oscillator: null, gain: null, closing: null, motion: null, analyser: null };
   const customBand = get('custom-band');
   const bandLow = get('band-low');
   const bandHigh = get('band-high');
@@ -82,16 +92,39 @@ import { setupExcursion } from './excursion.js';
   const monoBass = get('mono-bass');
   const retuneBass = get('retune-bass');
   const retuneMode = get('retune-mode');
+  const referenceBass = get('reference-bass');
+  const smartBass = get('smart-bass');
+  const screwedBass = get('screwed-bass');
+  const transientBass = get('transient-bass');
+  const adaptiveTail = get('adaptive-tail');
+  const PREVIEW_SECONDS = 15;
+  const SCREWED_SPEED = 0.862;
   const presetButtons = [...document.querySelectorAll('[data-preset]')];
+  const quickFrequencies = get('quick-frequencies');
+  const frequencyButtons = Array.from({ length: 41 }, (_, index) => {
+    const hz = index + 20;
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'tool-button quick-hz';
+    button.dataset.hz = String(hz);
+    button.textContent = String(hz);
+    button.setAttribute('aria-label', hz + ' Гц');
+    button.setAttribute('aria-pressed', 'false');
+    quickFrequencies.append(button);
+    return button;
+  });
+  const quickStatus = get('quick-status');
   const shareUrl = get('share-url');
   const spectrumCompare = get('spectrum-compare');
   const spectrumLegend = get('spectrum-legend');
   const downloadSeparate = get('download-separate');
   const queueSize = get('queue-size');
   let selectedBand = processingBands[4];
+  let targetCenter = null;
   let isCustom = false;
   let processing = false;
   let downloading = false;
+  let previewJob = null;
   let noticeTimeout;
   const history = readStorage(HISTORY_KEY, []);
   const sessions = Array.isArray(history) ? history.slice(0, 40) : [];
@@ -109,18 +142,28 @@ import { setupExcursion } from './excursion.js';
   });
   const excursion = setupExcursion(() => ({
     hz: Number(elements.toneFrequencyRange.value),
-    playing: Boolean(tone.oscillator),
-    strength: Math.sqrt(Number(elements.toneVolumeRange.value) / 20)
+    playing: Boolean(tone.oscillator && tone.context?.state === 'running'),
+    strength: Math.sqrt(toneLevel() / (TONE_MAX_PERCENT / 100)),
+    motion: tone.motion, clock: tone.context?.currentTime, clockKey: tone.context,
+    sampleRate: tone.context?.sampleRate,
+    nodes: tone.analyser ? [{ analyser: tone.analyser }] : []
   }));
   const playback = new Playback({
+    onBeforePlay: () => { previewPlayback.unload(); return stopTone(); },
     onFrame: (track, branches, width) => {
-      const overlay = spectrumCompare.getAttribute('aria-pressed') === 'true' && Boolean(track.outputBlob);
+      const overlay = spectrumCompare.getAttribute('aria-pressed') === 'true' && Boolean(track.outputBlob) && (!track.outputSpeed || track.outputSpeed === 1);
       const visible = overlay ? branches : branches.filter(branch => branch.after === track.after);
       if (!microphone.active) drawSpectrum(visible, width, `${track.after ? 'После' : 'До'} · ${track.file.name}`, overlay);
       if (excursion.active) {
-        const nodes = visible.find(branch => branch.after === track.after)?.nodes;
+        const branch = visible.find(branch => branch.after === track.after);
+        const nodes = branch?.nodes;
         if (microphone.active) nodes?.forEach(({ analyser, bins }) => analyser.getFloatFrequencyData(bins));
-        excursion.update(nodes, width, track.after);
+        excursion.update(nodes, width, track.after, {
+          key: branch, sampleRate: playback.context?.sampleRate,
+          clock: () => playback.context?.currentTime,
+          active: () => playback.active === track && playback.context?.state === 'running',
+          volume: () => Number(track.player.volume.value) * (branch?.gain?.gain?.value ?? 1)
+        });
       }
     },
     onIdle: () => {
@@ -128,6 +171,26 @@ import { setupExcursion } from './excursion.js';
       if (!microphone.active) setSpectrumIdle();
     },
     onError: error => notify(`Не удалось воспроизвести трек: ${error.message}`)
+  });
+
+  const previewPlayback = new Playback({
+    onBeforePlay: () => { playback.pause(); return stopTone(); },
+    onFrame: (clip, branches, width) => {
+      if (!microphone.active) drawSpectrum(branches, width, 'Предпрослушивание · ' + clip.file.name, false);
+      if (excursion.active) {
+        const branch = branches.find(item => item.after === clip.after) || branches[0];
+        const nodes = branch?.nodes;
+        if (microphone.active) nodes?.forEach(({ analyser, bins }) => analyser.getFloatFrequencyData(bins));
+        excursion.update(nodes, width, true, {
+          key: branch, title: 'Предпрослушивание', sampleRate: previewPlayback.context?.sampleRate,
+          clock: () => previewPlayback.context?.currentTime,
+          active: () => previewPlayback.active === clip && previewPlayback.context?.state === 'running',
+          volume: () => Number(clip.player.volume.value) * (branch?.gain?.gain?.value ?? 1)
+        });
+      }
+    },
+    onIdle: () => { excursion.idle(); if (!microphone.active) setSpectrumIdle(); },
+    onError: error => notify('Не удалось воспроизвести предпрослушивание: ' + error.message)
   });
 
   function readStorage(key, fallback) {
@@ -194,7 +257,7 @@ import { setupExcursion } from './excursion.js';
     elements.attenuation.disabled = processing;
     elements.sustain.disabled = processing;
     elements.bitrate.disabled = processing;
-    for (const control of [customBand, bandLow, bandHigh, monoBass, retuneBass, retuneMode, get('reset-fine'), ...presetButtons]) {
+    for (const control of [customBand, bandLow, bandHigh, monoBass, retuneBass, retuneMode, referenceBass, get('reset-fine'), ...presetButtons, ...frequencyButtons]) {
       control.disabled = processing;
     }
     elements.toneFrequencyRange.disabled = processing;
@@ -203,6 +266,11 @@ import { setupExcursion } from './excursion.js';
     elements.toneToggle.disabled = processing;
     elements.toneVolumeRange.disabled = processing;
     elements.trackList.querySelectorAll('.track-remove').forEach(button => { button.disabled = processing || downloading; });
+    updateReferenceOptions();
+    for (const track of tracks) {
+      if (track.previewButton) track.previewButton.disabled = processing || downloading || track.state === 'checking' || Boolean(track.invalid);
+    }
+    analysisTools?.refresh();
   }
 
   function getBandId(band) {
@@ -221,9 +289,10 @@ import { setupExcursion } from './excursion.js';
     return { band: nearestBand.band, isNearest: true };
   }
 
-  function selectBand(band, frequency, isManual = false, isNearest = false, custom = false) {
+  function selectBand(band, frequency, isManual = false, isNearest = false, custom = false, center = null) {
     selectedBand = band;
     isCustom = custom;
+    targetCenter = Number.isFinite(center) && center >= band.low && center <= band.high ? center : null;
     const bandId = getBandId(band);
     elements.bandButtons.forEach(button => {
       button.setAttribute('aria-pressed', String(!custom && button.dataset.band === bandId));
@@ -235,16 +304,18 @@ import { setupExcursion } from './excursion.js';
     }
     const range = `${band.low}–${band.high} Hz`;
     elements.bandRecommendation.textContent = isManual
-      ? `Выбрано вручную: ${range}`
+      ? `Выбрано вручную: ${range} · цель ${targetCenter ?? (band.low + band.high) / 2} Гц`
       : `${frequency} Hz → автоматически выбрана полоса ${range}${isNearest ? ' (ближайшая из списка)' : ''}`;
   }
 
   function updateToneFrequency(value) {
-    const frequency = Math.max(20, Math.min(60, Math.round(Number(value))));
+    const frequency = bounded(value, Number(elements.toneFrequencyRange.value), 20, 60);
     elements.toneFrequencyRange.value = String(frequency);
     elements.toneFrequency.value = String(frequency);
     if (tone.oscillator && tone.context) {
-      tone.oscillator.frequency.setTargetAtTime(frequency, tone.context.currentTime, 0.015);
+      const now = tone.context.currentTime;
+      tone.motion = retargetToneMotion(tone.motion, now, frequency);
+      tone.oscillator.frequency.setTargetAtTime(frequency, now, 0.015);
       elements.toneStatus.textContent = `Синусоидальный тон ${frequency} Hz включён. Начинай с низкой громкости.`;
     }
     const { band, isNearest } = findBandForFrequency(frequency);
@@ -252,20 +323,62 @@ import { setupExcursion } from './excursion.js';
     saveSettings();
   }
 
-  async function stopTone() {
-    const context = tone.context;
-    if (tone.oscillator) {
-      tone.oscillator.stop();
-      tone.oscillator.disconnect();
+  function toneLevel() {
+    return bounded(elements.toneVolumeRange.value, 5, 0, TONE_MAX_PERCENT) / 100;
+  }
+
+  function updateToneVolume() {
+    const gainValue = toneLevel();
+    const percent = Math.round(gainValue * 100);
+    const dbfs = percent ? (20 * Math.log10(gainValue)).toFixed(1) : '−∞';
+    elements.toneVolumeOutput.value = percent + '% · ' + dbfs + ' dBFS';
+    if (tone.gain && tone.context) {
+      const now = tone.context.currentTime;
+      const level = tone.gain.gain;
+      if (typeof level.cancelAndHoldAtTime === 'function') level.cancelAndHoldAtTime(now);
+      else level.cancelScheduledValues(now);
+      level.setTargetAtTime(gainValue, now, 0.02);
     }
-    if (tone.gain) tone.gain.disconnect();
+  }
+
+  async function stopTone(immediate = false) {
+    if (!tone.context) return tone.closing;
+    const { context, oscillator, gain, analyser } = tone;
+    tone.motion = null;
+    tone.analyser = null;
     tone.context = null;
     tone.oscillator = null;
     tone.gain = null;
     elements.toneToggle.setAttribute('aria-pressed', 'false');
     elements.toneToggle.innerHTML = '<span aria-hidden="true">▶</span> Включить тон';
-    if (context && context.state !== 'closed') await context.close();
     elements.toneStatus.textContent = 'Тон выключен. Начинай с низкой громкости и сравнивай отклик.';
+    const completion = (async () => {
+      if (oscillator && gain && !immediate && context.state === 'running') {
+        const now = context.currentTime;
+        const level = gain.gain;
+        if (typeof level.cancelAndHoldAtTime === 'function') level.cancelAndHoldAtTime(now);
+        else {
+          const current = level.value;
+          level.cancelScheduledValues(now);
+          level.setValueAtTime(current, now);
+        }
+        level.linearRampToValueAtTime(0, now + 0.035);
+        oscillator.stop(now + 0.04);
+        await new Promise(resolve => setTimeout(resolve, 50));
+      } else if (oscillator) {
+        try { oscillator.stop(); } catch { /* Already stopped. */ }
+      }
+      oscillator?.disconnect();
+      gain?.disconnect();
+      analyser?.disconnect();
+      if (context.state !== 'closed') {
+        try { await context.close(); } catch { /* Browser already released the context. */ }
+      }
+    })();
+    tone.closing = completion;
+    try { await completion; } finally {
+      if (tone.closing === completion) tone.closing = null;
+    }
   }
 
   async function toggleTone() {
@@ -273,28 +386,50 @@ import { setupExcursion } from './excursion.js';
       await stopTone();
       return;
     }
+    if (tone.closing || processing) return;
     const AudioContextConstructor = window.AudioContext || window.webkitAudioContext;
     if (!AudioContextConstructor) {
       notify('Этот браузер не поддерживает генерацию звука.');
       return;
     }
+    let context;
     try {
-      const context = new AudioContextConstructor();
+      playback.pause();
+      previewPlayback.unload();
+      elements.toneVolumeRange.value = String(Math.min(TONE_START_MAX_PERCENT, Math.round(toneLevel() * 100)));
+      updateToneVolume();
+      context = new AudioContextConstructor();
       tone.context = context;
       await context.resume();
+      if (tone.context !== context) return;
       const oscillator = context.createOscillator();
       const gain = context.createGain();
       oscillator.type = 'sine';
       oscillator.frequency.value = Number(elements.toneFrequencyRange.value);
-      gain.gain.value = Number(elements.toneVolumeRange.value) / 100;
-      oscillator.connect(gain).connect(context.destination);
-      oscillator.start();
+      gain.gain.value = 0;
       tone.oscillator = oscillator;
       tone.gain = gain;
+      oscillator.connect(gain).connect(context.destination);
+      // Read the actual signal after the gain without adding another audible
+      // output connection. Browsers/mocks lacking the analyser use a labelled fallback.
+      if (typeof context.createAnalyser === 'function') {
+        try {
+          const analyser = context.createAnalyser();
+          analyser.fftSize = 4096;
+          gain.connect(analyser);
+          tone.analyser = analyser;
+        } catch { /* Tone remains usable if visual analysis is unsupported. */ }
+      }
+      const now = context.currentTime;
+      tone.motion = retargetToneMotion(null, now, Number(elements.toneFrequencyRange.value));
+      gain.gain.setValueAtTime(0, now);
+      oscillator.start(now);
+      gain.gain.linearRampToValueAtTime(toneLevel(), now + 0.075);
       elements.toneToggle.setAttribute('aria-pressed', 'true');
       elements.toneToggle.innerHTML = '<span aria-hidden="true">■</span> Выключить тон';
       elements.toneStatus.textContent = `Синусоидальный тон ${elements.toneFrequency.value} Hz включён. Начинай с низкой громкости.`;
     } catch (error) {
+      if (context && tone.context !== context) return;
       await stopTone();
       notify(error instanceof Error ? `Не удалось включить генератор: ${error.message}` : 'Не удалось включить генератор.');
     }
@@ -534,6 +669,21 @@ import { setupExcursion } from './excursion.js';
     const sourceRow = document.createElement('div');
     sourceRow.className = 'track-source';
 
+    const previewRow = document.createElement('div');
+    previewRow.className = 'track-preview';
+    const previewButton = document.createElement('button');
+    previewButton.type = 'button';
+    previewButton.className = 'tool-button preview-button';
+    previewButton.textContent = 'Предпрослушать 15 с';
+    previewButton.setAttribute('aria-label', 'Подготовить предпрослушивание: ' + file.name);
+    const previewStatus = document.createElement('span');
+    previewStatus.className = 'preview-status';
+    previewStatus.setAttribute('aria-live', 'polite');
+    const previewReady = document.createElement('div');
+    previewReady.className = 'track-source preview-ready';
+    previewReady.hidden = true;
+    previewRow.append(previewButton, previewStatus, previewReady);
+
     const progress = document.createElement('div');
     progress.className = 'track-progress';
     const progressHead = document.createElement('div');
@@ -551,15 +701,17 @@ import { setupExcursion } from './excursion.js';
     progressTrack.append(progressFill);
     progress.append(progressHead, progressTrack);
 
-    card.append(head, sourceRow, progress);
+    card.append(head, sourceRow, previewRow, progress);
     elements.trackList.append(card);
 
     const track = {
       id, file, card, meta, format, progressFill, progressLabel, progressValue,
+      previewButton, previewStatus, previewReady,
       outputUrl: null, outputBlob: null, outputName: null, state: 'checking'
     };
     tracks.push(track);
     playback.attach(track, sourceRow);
+    previewButton.addEventListener('click', () => void generatePreview(track));
     updateControls();
     void inspectTrack(track);
   }
@@ -616,6 +768,7 @@ import { setupExcursion } from './excursion.js';
     const index = tracks.findIndex(track => track.id === id);
     if (index < 0) return;
     const [track] = tracks.splice(index, 1);
+    if (previewJob?.owner === track) clearPreview();
     if (playback.active === track) playback.unload();
     track.cancelInspection?.();
     if (track.outputUrl) URL.revokeObjectURL(track.outputUrl);
@@ -661,16 +814,22 @@ import { setupExcursion } from './excursion.js';
 
   function settingsFromControls() {
     const { low, high } = selectedBand;
+    const reference = retuneBass.checked && retuneMode.value === 'replace' && referenceBass.checked;
     return {
       ...Object.fromEntries(fine.map(input => [input.id, Number(input.value)])),
       band: getBandId(selectedBand), custom: isCustom, low, high,
-      center: (low + high) / 2,
+      center: targetCenter ?? (low + high) / 2,
       gain: Number(elements.gain.value),
       attenuation: Number(elements.attenuation.value),
       sustainMs: Number(elements.sustain.value),
       bitrate: Number(elements.bitrate.value) || DEFAULT_OUTPUT_BITRATE,
       mono: monoBass.checked,
-      retune: retuneBass.checked ? retuneMode.value : ''
+      retune: retuneBass.checked ? retuneMode.value : '',
+      reference,
+      smart: reference && smartBass.checked,
+      screwed: reference && screwedBass.checked,
+      transients: reference && transientBass.checked,
+      adaptiveTail: reference && adaptiveTail.checked
     };
   }
 
@@ -690,17 +849,32 @@ import { setupExcursion } from './excursion.js';
     }
   }
 
+  function updateReferenceOptions() {
+    const referenceAvailable = retuneBass.checked && retuneMode.value === 'replace';
+    const active = referenceAvailable && referenceBass.checked;
+    referenceBass.disabled = processing || !referenceAvailable;
+    smartBass.disabled = screwedBass.disabled = transientBass.disabled = adaptiveTail.disabled = processing || !active;
+    get('reference-advanced').hidden = !active;
+    if (!active) smartBass.checked = screwedBass.checked = transientBass.checked = adaptiveTail.checked = false;
+  }
+
   function saveSettings() {
     updateFineControls();
+    updateQuickControls();
     elements.gainOutput.textContent = `+${elements.gain.value}`;
     const attenuation = Number(elements.attenuation.value);
     elements.attenuationOutput.value = `${attenuation ? `−${attenuation}` : '0'} dB`;
     elements.sustainOutput.value = `${elements.sustain.value} ms`;
     elements.formatBadge.textContent = `MP3 · ${elements.bitrate.value} KBPS`;
     get('retune-options').hidden = !retuneBass.checked;
+    const referenceAvailable = retuneBass.checked && retuneMode.value === 'replace';
+    get('reference-option').hidden = !referenceAvailable;
+    referenceBass.disabled = processing || !referenceAvailable;
+    if (!referenceAvailable) referenceBass.checked = false;
+    updateReferenceOptions();
     get('retune-tip').hidden = !retuneBass.checked;
     get('bass-target').textContent = retuneBass.checked
-      ? `Если баса в полосе мало, добавится ${(selectedBand.low + selectedBand.high) / 2} Гц в ритме трека.`
+      ? `Если баса в полосе мало, добавится ${settingsFromControls().center} Гц в ритме трека.`
       : 'Включи перенастройку, если усиление почти не меняет звучание баса.';
     shareUrl.hidden = true;
     writeStorage(SETTINGS_KEY, settingsFromControls());
@@ -729,7 +903,8 @@ import { setupExcursion } from './excursion.js';
     const band = bandFromId(values.band);
     if (band) {
       const standard = processingBands.some(item => getBandId(item) === getBandId(band));
-      selectBand(band, null, true, false, !standard || values.custom === true || values.custom === '1');
+      const center = bounded(values.center, (band.low + band.high) / 2, band.low, band.high, 0.5);
+      selectBand(band, null, true, false, !standard || values.custom === true || values.custom === '1', center);
     }
     elements.gain.value = bounded(values.gain, current.gain, 0, 12);
     elements.attenuation.value = bounded(values.attenuation, current.attenuation, 0, 12);
@@ -740,7 +915,52 @@ import { setupExcursion } from './excursion.js';
       retuneBass.checked = Boolean(values.retune);
       if (values.retune) retuneMode.value = values.retune;
     }
+    if ([true, false, '1', '0'].includes(values.reference)) {
+      referenceBass.checked = values.reference === true || values.reference === '1';
+    } else if ('band' in values || 'retune' in values) referenceBass.checked = false;
+    for (const [key, control] of [['smart', smartBass], ['screwed', screwedBass], ['transients', transientBass], ['adaptiveTail', adaptiveTail]]) {
+      if ([true, false, '1', '0'].includes(values[key])) control.checked = values[key] === true || values[key] === '1';
+      else if ('band' in values || 'retune' in values || 'reference' in values) control.checked = false;
+    }
+    updateReferenceOptions();
     saveSettings();
+  }
+
+  function presetValues(name) {
+    const profile = PRESETS[name];
+    if (!profile) return null;
+    const center = settingsFromControls().center;
+    return {
+      ...defaults, reference: false, smart: false, screwed: false, transients: false, adaptiveTail: false, bitrate: DEFAULT_OUTPUT_BITRATE, ...profile,
+      subsonic: name === 'light' ? 0 : Math.min(25, Math.max(0, Math.floor(center - 6)))
+    };
+  }
+
+  function updateQuickControls() {
+    const current = settingsFromControls();
+    for (const button of frequencyButtons) {
+      button.setAttribute('aria-pressed', String(current.center === Number(button.dataset.hz)));
+    }
+    let active = '';
+    for (const button of presetButtons) {
+      const key = button.dataset.preset;
+      const profile = presetValues(key);
+      const matches = Boolean(profile) && Object.entries(profile).every(([key, value]) => current[key] === value);
+      button.setAttribute('aria-pressed', String(matches));
+      if (matches) active = key;
+    }
+    if(document.querySelector("#dial")) document.querySelector("#dial").value=current.center;
+    quickStatus.textContent = current.center + ' Гц · ' + (active ? PRESET_NAMES[active] : current.reference ? ('Ручные параметры · ' + (current.smart ? 'умный ребасс' : 'ребасс по примеру') + (current.screwed ? ' · Screwed' : '')) : 'Ручные параметры') + ' · полоса ' + current.low + '–' + current.high + ' Гц';
+  }
+
+  function chooseFrequency(hz) {
+    if (processing || !Number.isInteger(hz) || hz < 20 || hz > 60) return;
+    const active = presetButtons.find(button => button.getAttribute('aria-pressed') === 'true')?.dataset.preset;
+    const band = { low: Math.max(20, hz - 2), high: hz + 2 };
+    const standard = processingBands.some(item => getBandId(item) === getBandId(band));
+    selectBand(band, null, true, false, !standard, hz);
+    if (active) applySettings(presetValues(active));
+    else saveSettings();
   }
 
   function setCustomBand() {
@@ -758,7 +978,7 @@ import { setupExcursion } from './excursion.js';
     const url = new URL(window.LowEndAndroid ? 'https://vipigorek.github.io/roblox-stats/' : location.href);
     url.search = '';
     url.hash = '';
-    for (const key of ['band', 'custom', 'gain', 'attenuation', 'sustainMs', 'bitrate', 'mono', 'retune', ...Object.keys(defaults)]) {
+    for (const key of ['band', 'center', 'custom', 'gain', 'attenuation', 'sustainMs', 'bitrate', 'mono', 'retune', 'reference', 'smart', 'screwed', 'transients', 'adaptiveTail', ...Object.keys(defaults)]) {
       const value = settings[key];
       url.searchParams.set(key, typeof value === 'boolean' ? Number(value) : value);
     }
@@ -775,11 +995,11 @@ import { setupExcursion } from './excursion.js';
   }
 
   function settingsDescription(settings) {
-    const bass = settings.mono ? ' · моно-низ' : '';
-    const retune = settings.retune ? ` · перенастройка (${settings.retune === 'replace' ? 'замена' : 'подмешивание'})` : '';
+    const bass = (settings.mono ? ' · моно-низ' : '') + (settings.reference && settings.transients ? ' · сохранение удара' : '') + (settings.reference && settings.adaptiveTail ? ' · адаптивный хвост' : '');
+    const retune = settings.reference ? (' · ' + (settings.smart ? 'умный ребасс' : 'ребасс по примеру') + (settings.screwed ? ' · Screwed (скорость 86,2%; темп и высота снижены)' : ' (без изменения темпа)')) : settings.retune ? ` · перенастройка (${settings.retune === 'replace' ? 'замена' : 'подмешивание'})` : '';
     const extra = fine.filter(input => settings[input.id] != null && settings[input.id] !== defaults[input.id])
       .map(input => ' · ' + input.labels[0].textContent + ' ' + settings[input.id] + ' ' + input.dataset.unit).join('');
-    return `${settings.band.replace('-', '–')} Гц · +${settings.gain} дБ · вне полосы −${settings.attenuation} дБ · хвост ${settings.sustainMs} мс · ${settings.bitrate} кбит/с${bass}${retune}${extra}`;
+    return `${settings.band.replace('-', '–')} Гц${Number.isFinite(settings.center) ? ` (цель ${settings.center} Гц)` : ''} · +${settings.gain} дБ · вне полосы −${settings.attenuation} дБ · хвост ${settings.sustainMs} мс · ${settings.bitrate} кбит/с${bass}${retune}${extra}`;
   }
 
   function renderHistory() {
@@ -813,6 +1033,99 @@ import { setupExcursion } from './excursion.js';
     renderHistory();
   }
 
+  // The preview has its own lifecycle, worker and controls. It never writes
+  // track.outputBlob, output history, main progress, or any downloadable file.
+  function clearPreview() {
+    const job = previewJob;
+    if (!job) return;
+    previewJob = null;
+    job.cancel?.();
+    job.worker?.terminate();
+    previewPlayback.unload();
+    job.owner.previewReady.replaceChildren();
+    job.owner.previewReady.hidden = true;
+    job.owner.previewButton.textContent = 'Предпрослушать 15 с';
+    job.owner.previewButton.setAttribute('aria-label', 'Подготовить предпрослушивание: ' + job.owner.file.name);
+    job.owner.previewStatus.textContent = '';
+  }
+
+  function runPreviewWorker(job, channels, settings) {
+    return new Promise((resolve, reject) => {
+      const worker = new Worker(new URL('./audio-worker.js', import.meta.url));
+      job.worker = worker;
+      job.cancel = () => reject(new DOMException('Предпрослушивание отменено.', 'AbortError'));
+      worker.onmessage = ({ data: result }) => {
+        if (previewJob !== job) return;
+        if (result.progress !== undefined) {
+          job.owner.previewStatus.textContent = 'Обрабатываем фрагмент… ' + Math.round(result.progress) + '%';
+        } else if (result.error) reject(new Error(result.error));
+        else resolve(result);
+      };
+      worker.onerror = event => {
+        event.preventDefault();
+        reject(new Error(event.message || 'Обработчик предпрослушивания недоступен.'));
+      };
+      worker.onmessageerror = () => reject(new Error('Ошибка предпрослушивания.'));
+      worker.postMessage({ channels, settings }, channels.map(channel => channel.buffer));
+    });
+  }
+
+  async function generatePreview(track) {
+    if (processing || downloading || track.invalid || track.state === 'checking') return;
+    if (previewJob?.owner === track && previewJob.pending) {
+      clearPreview();
+      return;
+    }
+    clearPreview();
+    const settings = settingsFromControls();
+    const sourcePosition = Math.max(0, track.position * (track.after ? (track.outputSpeed || 1) : 1));
+    const job = { owner: track, pending: true, worker: null, cancel: null };
+    previewJob = job;
+    track.previewButton.textContent = 'Отменить фрагмент';
+    track.previewButton.setAttribute('aria-label', 'Отменить предпрослушивание: ' + track.file.name);
+    track.previewStatus.textContent = 'Читаем текущую позицию…';
+    try {
+      // Only a short input slice is sent to the DSP. For Screwed, 12.9 s of
+      // source gives at most 15 s of slowed output.
+      const speed = settings.screwed ? SCREWED_SPEED : 1;
+      const decoded = await decodeAudio(track.file);
+      if (previewJob !== job || !tracks.includes(track)) return;
+      const tail = Math.max(0, settings.sustainMs || 0) / 1000;
+      const count = Math.min(decoded.length, Math.max(1, Math.floor((PREVIEW_SECONDS - tail) * speed * SAMPLE_RATE)));
+      const first = Math.max(0, Math.min(decoded.length - count, Math.floor(sourcePosition * SAMPLE_RATE)));
+      const channels = stereoChannels(decoded, first, first + count);
+      const result = await runPreviewWorker(job, channels, settings);
+      if (previewJob !== job || !tracks.includes(track)) return;
+      if (!(result.blob instanceof Blob) || !result.blob.size || !Number.isSafeInteger(result.outputSamples) || result.outputSamples < 1) throw new Error('Пустой результат предпрослушивания.');
+      const previewSamples = Math.min(result.outputSamples, PREVIEW_SECONDS * SAMPLE_RATE);
+      const clip = {
+        file: new File([result.blob], track.file.name + ' · фрагмент', { type: 'audio/mpeg' }),
+        duration: previewSamples / SAMPLE_RATE, previewSamples, previewEncodedSamples: result.outputSamples,
+        state: 'queued'
+      };
+      previewPlayback.attach(clip, track.previewReady);
+      clip.player.volume.value = '0.1';
+      clip.player.volume.max = '0.5';
+      clip.player.volume.setAttribute('aria-label', 'Громкость предпрослушивания (ограничена 50%)');
+      track.previewReady.hidden = false;
+      track.previewStatus.textContent = 'Готово: с ' + (first / SAMPLE_RATE).toFixed(1) + ' с · ' + (previewSamples / SAMPLE_RATE).toFixed(1) + ' с. Нажми «Играть».';
+      track.previewButton.textContent = 'Обновить фрагмент';
+      track.previewButton.setAttribute('aria-label', 'Обновить предпрослушивание: ' + track.file.name);
+      job.pending = false;
+      job.cancel = null;
+    } catch (error) {
+      if (previewJob !== job) return;
+      track.previewStatus.textContent = 'Не удалось подготовить фрагмент: ' + error.message;
+      track.previewButton.textContent = 'Повторить';
+      track.previewButton.setAttribute('aria-label', 'Повторить предпрослушивание: ' + track.file.name);
+      job.pending = false;
+      job.cancel = null;
+    } finally {
+      job.worker?.terminate();
+      job.worker = null;
+    }
+  }
+
   function runWorker(worker, data, track) {
     return new Promise((resolve, reject) => {
       worker.onmessage = ({ data: result }) => {
@@ -829,7 +1142,28 @@ import { setupExcursion } from './excursion.js';
     });
   }
 
-  function showResult(track, result, after, settings) {
+  function checkDecodedPeak(buffer) {
+    let peak = 0, clipped = 0;
+    for (let ch = 0; ch < buffer.numberOfChannels; ch++) {
+      const samples = buffer.getChannelData(ch);
+      for (let i = 0; i < samples.length; i++) {
+        const value = Math.abs(samples[i]);
+        if (!Number.isFinite(value)) throw new Error('В декодированном MP3 обнаружены некорректные отсчёты.');
+        peak = Math.max(peak, value);
+        if (value >= 1) clipped++;
+      }
+    }
+    return {peak, clipped};
+  }
+
+  function nextOutputTrim(peak, clipped, current, attempt) {
+    if (attempt >= 2 || (peak <= 0.95 && !clipped)) return null;
+    const correction = Math.max(0.5, 20 * Math.log10(Math.max(peak, 1e-8) / 0.89) + 0.3);
+    const next = Math.min(24, Math.ceil((current + correction) * 10) / 10);
+    return next > current ? next : null;
+  }
+
+  function showResult(track, result, after, settings, quality) {
     const { before, blob, outputSamples, sourceHz } = result;
     const output = document.createElement('div');
     output.className = 'track-output';
@@ -838,7 +1172,7 @@ import { setupExcursion } from './excursion.js';
     details.textContent = settingsDescription(settings);
     const measured = document.createElement('span');
     measured.className = 'track-measurement';
-    measured.title = 'Среднеквадратичный уровень в выбранной полосе по двум каналам за длительность исходника. Результат измерен после декодирования готового MP3.';
+    measured.title = 'Сравнение RMS в выбранной полосе по двум каналам, по фактически декодированным версиям. При замедлении сравниваются сигналы разной длительности.';
     const beforeDb = db(before);
     const afterDb = db(after);
     const delta = afterDb - beforeDb;
@@ -853,7 +1187,19 @@ import { setupExcursion } from './excursion.js';
     }
     if (sourceHz && settings.retune === 'replace') measured.textContent += ` · адаптивная замена → ${settings.center} Гц`;
     else if (sourceHz) measured.textContent += ` · бас ${sourceHz} → ${settings.center} Гц`;
-    else if (settings.retune) measured.textContent += ' · перенастройка не потребовалась или исходный бас слишком слабый';
+    else if (settings.retune && !settings.reference) measured.textContent += ' · перенастройка не потребовалась или исходный бас слишком слабый';
+    if (settings.reference && settings.smart) measured.textContent += ' · умный ребасс в выбранной полосе';
+    if (result.speed && result.speed !== 1) measured.textContent += ` · скорость ${Math.round(result.speed*1000)/10}%`;
+    const qc = document.createElement('span');
+    qc.className = 'track-measurement track-quality';
+    const peakDb = quality.peak > 0 ? 20 * Math.log10(quality.peak) : -Infinity;
+    qc.textContent = `MP3: пик ${Number.isFinite(peakDb) ? peakDb.toFixed(2) + ' dBFS' : 'тишина'} · отсчёты ≥ 0 dBFS: ${quality.clipped}` + (quality.trim ? ` · коррекция −${quality.trim.toFixed(1)} дБ` : '');
+    if (Number.isFinite(result.beforeOutside) && Number.isFinite(quality.outside) && result.beforeOutside > 1e-12 && quality.outside > 1e-12) {
+      const outsideDelta = 10 * Math.log10(quality.outside / result.beforeOutside);
+      qc.textContent += ` · бас вне полосы (20–150 Гц): ${outsideDelta >= 0 ? '+' : ''}${outsideDelta.toFixed(1)} дБ`;
+    }
+    if (quality.peak > 0.95) qc.textContent += ' · запас пика мал';
+    qc.title = 'Измерение готового декодированного MP3. Отсчётный пик не равен истинному межотсчётному пику или мощности усилителя.';
 
     const url = URL.createObjectURL(blob);
     const baseName = track.file.name.replace(/\.[^.]+$/, '');
@@ -877,14 +1223,14 @@ import { setupExcursion } from './excursion.js';
         }
       });
     }
-    output.append(details, measured, download);
+    output.append(details, measured, qc, download);
 
     if (playback.active === track) playback.unload();
     const oldUrl = track.outputUrl;
     if (track.outputElement) track.outputElement.replaceWith(output);
     else track.card.append(output);
     Object.assign(track, {
-      outputElement: output, outputUrl: url, outputName: filename, outputBlob: blob, outputSamples, after: true
+      outputElement: output, outputUrl: url, outputName: filename, outputBlob: blob, outputSamples, outputSpeed: result.speed === 0.862 ? 0.862 : 1, after: true
     });
     if (oldUrl) URL.revokeObjectURL(oldUrl);
     track.meta.textContent = `${track.inputMeta} → MP3 · ${formatBytes(blob.size)}`;
@@ -903,19 +1249,31 @@ import { setupExcursion } from './excursion.js';
         throw new Error('Длительность трека превышает 5 минут.');
       }
       worker = new Worker(new URL('./audio-worker.js', import.meta.url));
-      const result = await runWorker(worker, { channels: stereoChannels(decoded), settings }, track);
-      if (!result.blob.size) throw new Error('Не удалось создать MP3-файл.');
-      setProgress(track, 98, 'Измеряем уровень в готовом MP3…');
-      const rendered = await decodeAudio(result.blob);
-      const { after } = await runWorker(worker, {
+      let trim = 0, result, rendered, quality;
+      for (let attempt = 0; attempt <= 2; attempt++) {
+        result = await runWorker(worker, {
+          channels: stereoChannels(decoded), settings: { ...settings, outputTrimDb: trim }
+        }, track);
+        if (!result.blob.size) throw new Error('Не удалось создать MP3-файл.');
+        setProgress(track, 96, 'Проверяем пиковый уровень декодированного MP3…');
+        rendered = await decodeAudio(result.blob);
+        quality = checkDecodedPeak(rendered);
+        const next = nextOutputTrim(quality.peak, quality.clipped, trim, attempt);
+        if (next === null) break;
+        trim = next;
+        setProgress(track, 3, `Коррекция пика −${trim.toFixed(1)} дБ, повторное кодирование из оригинала…`);
+      }
+      if (quality.clipped) throw new Error('MP3 всё ещё содержит перегруженные отсчёты. Уменьшите интенсивность обработки.');
+      setProgress(track, 98, 'Измеряем частоты в готовом MP3…');
+      const { after, outside, totalBass } = await runWorker(worker, {
         channels: stereoChannels(rendered),
         measurement: {
           offset: mp3Offset(rendered, result.outputSamples), sampleCount: result.samples,
           low: settings.low, high: settings.high
         }
       }, track);
-      track.duration = result.samples / SAMPLE_RATE;
-      showResult(track, result, after, settings);
+      track.duration = (result.originalSamples ?? result.samples) / SAMPLE_RATE;
+      showResult(track, result, after, settings, { ...quality, trim, outside, totalBass });
     } catch (error) {
       setTrackState(track, track.outputBlob ? 'done' : 'error');
       setProgress(track, 0, error.name === 'EncodingError'
@@ -927,6 +1285,7 @@ import { setupExcursion } from './excursion.js';
 
   async function processAll() {
     if (processing || downloading || elements.processAll.disabled) return;
+    clearPreview();
     const settings = settingsFromControls();
     const pending = tracks.filter(track => !track.invalid && track.state !== 'checking');
     processing = true;
@@ -957,21 +1316,19 @@ import { setupExcursion } from './excursion.js';
     updateToneFrequency(event.target.value);
   });
   elements.toneToggle.addEventListener('click', toggleTone);
-  elements.toneVolumeRange.addEventListener('input', event => {
-    const volume = Number(event.target.value);
-    elements.toneVolumeOutput.value = `${volume}%`;
-    if (tone.gain && tone.context) {
-      tone.gain.gain.setTargetAtTime(volume / 100, tone.context.currentTime, 0.02);
-    }
-  });
+  elements.toneVolumeRange.addEventListener('input', updateToneVolume);
+  updateToneVolume();
   get('reset-fine').addEventListener('click', () => { if (!processing) applySettings(defaults); });
   for (const control of [...fine, elements.gain, elements.attenuation, elements.sustain]) {
     control.addEventListener('input', saveSettings);
   }
-  for (const control of [elements.bitrate, monoBass, retuneBass, retuneMode]) {
+  for (const control of [elements.bitrate, monoBass, retuneBass, retuneMode, referenceBass, smartBass, screwedBass, transientBass, adaptiveTail]) {
     control.addEventListener('change', saveSettings);
   }
-  presetButtons.forEach(button => button.addEventListener('click', () => applySettings(PRESETS[button.dataset.preset])));
+  frequencyButtons.forEach(button => button.addEventListener('click', () => chooseFrequency(Number(button.dataset.hz))));
+  presetButtons.forEach(button => button.addEventListener('click', () => {
+    if (!processing) applySettings(presetValues(button.dataset.preset));
+  }));
   customBand.addEventListener('click', setCustomBand);
   for (const control of [bandLow, bandHigh]) {
     control.addEventListener('change', () => { if (isCustom) setCustomBand(); });
@@ -1037,14 +1394,120 @@ import { setupExcursion } from './excursion.js';
   }
 
   window.addEventListener('pagehide', () => {
+    clearPreview();
+    previewPlayback.close();
     playback.close();
     microphone.stop();
-    if (tone.context) void stopTone();
+    if (tone.context) void stopTone(true);
   });
 
+  document.querySelectorAll('nav button').forEach((button,index)=>{
+    if(index) button.addEventListener('click',()=>{if(tone.context) void stopTone(true)});
+  });
   const saved = readStorage(SETTINGS_KEY, {});
   const shared = Object.fromEntries(new URLSearchParams(location.search));
+  if ('band' in shared && !('center' in shared)) delete saved.center;
+  if (('band' in shared || 'retune' in shared) && !('reference' in shared)) delete saved.reference;
+  if ('band' in shared || 'retune' in shared || 'reference' in shared) {
+    if (!('smart' in shared)) delete saved.smart;
+    if (!('screwed' in shared)) delete saved.screwed;
+    if (!('transients' in shared)) delete saved.transients;
+    if (!('adaptiveTail' in shared)) delete saved.adaptiveTail;
+  }
   applySettings({ ...saved, ...shared });
   renderHistory();
+  analysisTools = mountAnalysisTools({anchor: elements.queue, getTracks: () => tracks,
+    getSettings: settingsFromControls, applySettings, addFiles, decodeAudio,
+    isBusy: () => processing || downloading, notify});
   updateControls();
 })();
+
+const studioTabs=[...document.querySelectorAll('nav button')];
+const stage=document.querySelector('#excursion'),tonePanel=document.querySelector('#tone-generator');
+function showStudio(i){
+ document.body.dataset.page=i;
+ studioTabs.forEach((b,j)=>b.setAttribute('aria-pressed',i===j));
+ if(!i){stage.open=tonePanel.open=true}
+ document.querySelector('#processor-title').textContent=i===2?'Анализ треков':'Обработка музыки';
+ window.dispatchEvent(new Event('resize'));
+}
+studioTabs.forEach((b,i)=>b.onclick=()=>showStudio(i));
+document.querySelector('#excursion-open').addEventListener('click',()=>showStudio(0),true);
+showStudio(0);
+
+
+
+const q=s=>document.querySelector(s);
+const paths=['M2 12Q6 -4 12 12T22 12','M5 3V8M5 12V21M12 3V14M12 18V21M19 3V6M19 10V21M2 10H8M9 16H15M16 8H22','M3 20V13M9 20V5M15 20V10M21 20V2'];
+studioTabs.forEach((b,i)=>b.insertAdjacentHTML('afterbegin','<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="'+paths[i]+'"/></svg>'));
+q('main').prepend(tonePanel);
+q('#tone-title').textContent='Частота тона';
+q('#tone-generator summary p').textContent='Синусоида · 20–60 Гц';
+q('#excursion h3').textContent='Сабвуфер';
+q('#excursion summary p').textContent='Перетащи для поворота модели';
+q('.tone-range-scale').innerHTML=[20,30,40,50,60].map(f=>'<span>'+f+'</span>').join('');
+q('.tone-range-scale').after(q('#tone-toggle'));
+q('.drop-title').textContent='Выбрать файлы';
+q('.drop-subtitle').textContent='MP3, WAV, M4A, FLAC · до 5 минут';
+q('.drop-footnote').textContent='Можно перетащить треки сюда';
+q('.dropzone').after(q('.lab-analysis-block:last-child'));
+q('.lab-analysis h3').textContent='Настройки и профили';
+q('.lab-analysis .setting-heading p').textContent='Сохраняются в этом браузере';
+q('#quick-title').textContent='Настройка баса';
+q('.quick-config .setting-heading p').textContent='Выбери частоту и режим';
+const keys=q('#quick-frequencies');
+keys.insertAdjacentHTML('beforebegin','<div class="tuner"><input type="range" min="20" max="60" step="1" id="dial" aria-label="Частота обработки"><button class="tool-button" id="expandKeys" aria-expanded="false" aria-controls="quick-frequencies"></button></div>');
+const dial=q('#dial'),expand=q('#expandKeys');
+function refreshDial(){expand.textContent=dial.value+' Гц '+(keys.hidden?'▾':'▴')}
+keys.hidden=true;
+dial.value=q('.quick-hz[aria-pressed=true]')?.dataset.hz||35;
+dial.oninput=()=>{q('[data-hz="'+dial.value+'"]').click();refreshDial()};
+expand.onclick=()=>{keys.hidden=!keys.hidden;expand.setAttribute('aria-expanded',!keys.hidden);refreshDial()};
+new MutationObserver(()=>{dial.disabled=q('.quick-hz').disabled; refreshDial()}).observe(keys,{subtree:true,attributes:true});
+refreshDial();
+const advanced=document.createElement('details');
+advanced.className='advanced';
+advanced.innerHTML='<summary>Расширенные настройки</summary>';
+q('.quick-config').after(advanced);
+while(advanced.nextElementSibling)advanced.append(advanced.nextElementSibling);
+const mic=document.createElement('details');
+mic.className='advanced';
+mic.innerHTML='<summary>Микрофон и калибровка</summary>';
+q('.mic-tools').before(mic);mic.append(q('.mic-tools'));
+
+const dock=document.createElement('section');
+dock.id='transport';
+dock.setAttribute('aria-label','Управление тоном');
+const scale=document.createElement('div');
+scale.className='frequency-scale';
+scale.append(q('#tone-frequency-range'),q('.tone-range-scale'));
+dock.append(q('.tone-control-row'),scale,q('.tone-volume'),q('#tone-toggle'),q('#tone-status'));
+stage.after(dock);
+q('#tone-level-help').textContent='dBFS показывает цифровой уровень сигнала.';
+q('#tone-status').textContent='Старт до 5%. Повышай уровень постепенно. При искажениях останови тон.';
+stage.after(mic);
+mic.id='measure';
+tonePanel.hidden=true;
+const fitDock=()=>document.documentElement.style.setProperty('--dock',dock.offsetHeight+'px');
+new ResizeObserver(fitDock).observe(dock);
+fitDock();
+studioTabs.forEach(b=>b.addEventListener('click',()=>{fitDock();window.scrollTo(0,0)}));
+q('.drop-title').textContent='1. Выбрать треки';
+q('#quick-title').textContent='2. Настроить бас';
+q('#processor-title').textContent='Обработка музыки';
+const upload=document.createElement('div');
+upload.className='upload-row';
+const files=q('.workspace-files');
+files.prepend(upload);
+upload.append(q('.dropzone'),q('.workspace-files>.lab-analysis-block'));
+const queue=q('#queue');
+const settings=q('.workspace-settings');
+function arrange(){
+ const mix=document.body.dataset.page==='1';
+ if(mix){upload.after(queue);queue.after(settings)}
+ else {q('.workspace-grid').prepend(settings);q('.lab-analysis').after(queue)}
+ q('.drop-title').textContent=mix?'1. Выбрать треки':'Выбрать треки';
+}
+new MutationObserver(arrange).observe(document.body,{attributes:true,attributeFilter:['data-page']});
+arrange();
+

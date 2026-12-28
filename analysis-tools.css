@@ -1,0 +1,25 @@
+
+.lab-analysis { margin-block: 14px; min-width: 0; overflow-wrap: anywhere; }
+.lab-analysis h4 { margin: 0 0 10px; font-size: 15px; color: var(--ink); }
+.lab-analysis-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; }
+.lab-analysis-block { padding: 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); display: grid; gap: 9px; align-content: start; min-width: 0; }
+.lab-analysis-block:first-child { grid-column: 1/-1; }
+.lab-analysis-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.lab-analysis-actions .tool-button { min-width: 0; white-space: normal; text-align: center; }
+.lab-analysis-actions .tool-button:first-child { background: var(--accent-soft); }
+.lab-analysis-field { display: grid; gap: 4px; min-width: 0; }
+.lab-analysis-field > span,.lab-analysis-toggle { font-size: 12px; font-weight: 650; color: var(--muted); line-height: 1.35; }
+.lab-analysis-field input,.lab-analysis-field select { width: 100%; min-width: 0; padding: 8px; border-radius: 8px; background: var(--input); color: var(--ink); border: 1px solid var(--line); }
+.lab-analysis-toggle { display: flex; gap: 8px; align-items: flex-start; }
+.lab-analysis-toggle input { accent-color: var(--accent); margin: 0; }
+.lab-analysis-three { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 7px; }
+.lab-analysis-status,.lab-analysis-small,.lab-analysis-map p { margin: 0; font-size: 12px; color: var(--muted); line-height: 1.45; }
+.lab-analysis-result { display: grid; gap: 10px; }
+.lab-analysis-suggestion { background: var(--accent-soft); color: var(--ink); padding: 11px; border-radius: 9px; font-weight: 650; line-height: 1.4; font-size: 13px; }
+.lab-analysis-maps { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,300px),1fr)); gap: 10px; }
+.lab-analysis-map { display: grid; gap: 5px; margin: 0; min-width: 0; }
+.lab-analysis-map figcaption { font-size: 12px; color: var(--ink); font-weight: 700; }
+.lab-analysis-map canvas { display: block; width: 100%; max-width: 100%; height: auto; border-radius: 6px; border: 1px solid var(--line); }
+.lab-analysis-map p { font-family: var(--mono); overflow-wrap: anywhere; }
+@media(max-width:720px) { .lab-analysis-grid { grid-template-columns: minmax(0,1fr); } .lab-analysis-three { grid-template-columns: repeat(3,minmax(0,1fr)); } }
+@media(max-width:350px) { .lab-analysis-three { grid-template-columns: minmax(0,1fr); } .lab-analysis-actions .tool-button { flex: 1 1 100%; } .lab-analysis-block { padding: 10px; } }

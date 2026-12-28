@@ -2,10 +2,11 @@
 
 const ROOT = new URL(self.registration.scope);
 const CACHE_PREFIX = `low-end-lab:${ROOT.pathname}:`;
-const CACHE = `${CACHE_PREFIX}8`;
+const CACHE = `${CACHE_PREFIX}11`;
 const INDEX = new URL('index.html', ROOT).href;
 const FILES = [
-  'index.html', 'styles.css', 'app.js', 'audio-worker.js', 'excursion.js',
+  'index.html', 'styles.css','studio.css', 'app.js', 'audio-worker.js', 'excursion.js',
+  'analysis-tools.js', 'analysis-tools.css',
   'playback.js', 'microphone.js', 'favicon.svg', 'manifest.json', 'icon-192.png',
   'icon-512.png', 'sundown-angle.png', 'speaker.js', 'vendor/lame.min.js', 'vendor/three.js'
 ].map(file => new URL(file, ROOT).href);
@@ -36,3 +37,4 @@ self.addEventListener('fetch', event => {
     event.respondWith(caches.open(CACHE).then(async cache => await cache.match(key) || fetch(event.request)));
   }
 });
+

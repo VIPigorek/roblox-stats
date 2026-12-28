@@ -36,7 +36,7 @@ public final class MainActivity extends Activity {
     private static final int RECORD_AUDIO = 2;
     private static final Map<String, String> ASSETS = Map.ofEntries(
         Map.entry("index.html", "text/html"),
-        Map.entry("styles.css", "text/css"),
+        Map.entry("styles.css", "text/css"), Map.entry("studio.css", "text/css"), Map.entry("analysis-tools.css", "text/css"), Map.entry("analysis-tools.js", "text/javascript"),
         Map.entry("app.js", "text/javascript"),
         Map.entry("playback.js", "text/javascript"),
         Map.entry("microphone.js", "text/javascript"),
@@ -252,3 +252,4 @@ public final class MainActivity extends Activity {
         }
     }
 }
+

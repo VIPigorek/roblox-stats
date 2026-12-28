@@ -18,19 +18,22 @@ function timeLabel(seconds) {
   return `${Math.floor(time / 60)}:${String(time % 60).padStart(2, '0')}`;
 }
 
-export function stereoChannels(buffer) {
-  const left = buffer.getChannelData(0).slice();
-  const right = buffer.getChannelData(Math.min(1, buffer.numberOfChannels - 1)).slice();
+export function stereoChannels(buffer, first = 0, end = buffer.length) {
+  first = Math.max(0, Math.min(buffer.length, Math.floor(first)));
+  end = Math.max(first, Math.min(buffer.length, Math.floor(end)));
+  const left = buffer.getChannelData(0).slice(first, end);
+  const right = buffer.getChannelData(Math.min(1, buffer.numberOfChannels - 1)).slice(first, end);
   // Match the Web Audio speaker downmix for quad and 5.1 inputs.
   if (buffer.numberOfChannels === 4 || buffer.numberOfChannels === 6) {
     const surroundLeft = buffer.getChannelData(buffer.numberOfChannels - 2);
     const surroundRight = buffer.getChannelData(buffer.numberOfChannels - 1);
     const center = buffer.numberOfChannels === 6 ? buffer.getChannelData(2) : null;
     const surround = center ? Math.SQRT1_2 : 0.5;
-    for (let index = 0; index < buffer.length; index += 1) {
-      const common = center ? Math.SQRT1_2 * center[index] : 0;
-      left[index] += common + surround * surroundLeft[index];
-      right[index] += common + surround * surroundRight[index];
+    for (let index = 0; index < left.length; index += 1) {
+      const sourceIndex = first + index;
+      const common = center ? Math.SQRT1_2 * center[sourceIndex] : 0;
+      left[index] += common + surround * surroundLeft[sourceIndex];
+      right[index] += common + surround * surroundRight[sourceIndex];
     }
   }
   return [left, right];
@@ -62,7 +65,8 @@ export function db(power) {
 }
 
 export class Playback {
-  constructor({ onFrame, onIdle, onError }) {
+  constructor({ onFrame, onIdle, onError, onBeforePlay = null }) {
+    this.onBeforePlay = onBeforePlay;
     this.onFrame = onFrame;
     this.onIdle = onIdle;
     this.onError = onError;
@@ -115,6 +119,10 @@ export class Playback {
   }
 
   duration(track) {
+    if (track.previewSamples) return track.previewSamples / SAMPLE_RATE;
+    if (track.outputSpeed && track.outputSpeed !== 1) {
+      return track.after ? (track.outputSamples || 0) / SAMPLE_RATE : track.duration || 0;
+    }
     return Math.max(track.duration || 0, (track.outputSamples || 0) / SAMPLE_RATE);
   }
 
@@ -132,6 +140,7 @@ export class Playback {
     compare.hidden = !track.outputBlob;
     compare.setAttribute('aria-label', `До / после. Сейчас ${track.after ? 'обработанная' : 'исходная'} версия`);
     compare.setAttribute('aria-pressed', String(track.after));
+    compare.title = track.outputSpeed && track.outputSpeed !== 1 ? 'Screwed: при переключении сохраняется музыкальная позиция, а не одинаковая секунда' : 'Синхронное сравнение до / после';
     compare.textContent = track.after ? 'А/Б · После' : 'А/Б · До';
   }
 
@@ -157,6 +166,8 @@ export class Playback {
       this.context ||= new AudioContext();
       await this.context.resume();
       if (this.generation !== generation) return;
+      if (this.onBeforePlay) await this.onBeforePlay();
+      if (this.generation !== generation) return;
       if (!this.buffers) {
         const [before, after] = await Promise.all([
           decodeAudio(track.file),
@@ -164,7 +175,7 @@ export class Playback {
         ]);
         if (this.generation !== generation) return;
         this.buffers = [before, after];
-        track.duration = before.duration;
+        track.duration = track.previewSamples ? track.previewSamples / SAMPLE_RATE : before.duration;
       }
       this.loading = false;
       if (track.position >= this.duration(track)) track.position = 0;
@@ -177,6 +188,17 @@ export class Playback {
   }
 
   compare(track) {
+    const speed = track.outputSpeed || 1;
+    if (speed !== 1 && track.outputBlob) {
+      const running = this.active === track && this.branches.length > 0;
+      const position = running ? Math.max(0, this.context.currentTime - this.startedAt) : track.position;
+      track.position = track.after ? position * speed : position / speed;
+      track.after = !track.after;
+      track.position = Math.min(track.position, this.duration(track));
+      this.update(track);
+      if (running) this.start(track);
+      return;
+    }
     track.after = !track.after;
     this.update(track);
     if (this.active !== track || !this.branches.length) return;
@@ -205,6 +227,7 @@ export class Playback {
     this.branches = this.buffers.flatMap((buffer, index) => {
       if (!buffer) return [];
       const after = index === 1;
+      if (track.outputSpeed && track.outputSpeed !== 1 && after !== track.after) return [];
       const source = context.createBufferSource();
       source.buffer = buffer;
       const gain = context.createGain();
@@ -214,9 +237,9 @@ export class Playback {
       source.connect(splitter);
       const nodes = [createAnalyser(context, splitter, 0)];
       if (buffer.numberOfChannels > 1) nodes.push(createAnalyser(context, splitter, 1));
-      const duration = (after ? track.outputSamples : buffer.length) / SAMPLE_RATE;
+      const duration = (track.previewSamples || (after ? track.outputSamples : buffer.length)) / SAMPLE_RATE;
       if (track.position < duration) {
-        const delay = after ? mp3Offset(buffer, track.outputSamples) / SAMPLE_RATE : 0;
+        const delay = track.previewEncodedSamples ? mp3Offset(buffer, track.previewEncodedSamples) / SAMPLE_RATE : after ? mp3Offset(buffer, track.outputSamples) / SAMPLE_RATE : 0;
         source.start(start, delay + track.position, duration - track.position);
       }
       return [{ source, gain, splitter, nodes, after }];

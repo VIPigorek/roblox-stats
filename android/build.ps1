@@ -32,7 +32,8 @@ $drawable = Join-Path $res 'drawable-nodpi'
 $classes = Join-Path $build 'classes'
 New-Item -ItemType Directory -Force $vendor, $drawable, $classes | Out-Null
 $siteFiles = @(
-    'index.html', 'styles.css', 'app.js', 'audio-worker.js', 'excursion.js',
+    'index.html', 'styles.css','studio.css', 'app.js', 'audio-worker.js', 'excursion.js',
+    'analysis-tools.js', 'analysis-tools.css',
     'playback.js', 'microphone.js', 'favicon.svg', 'manifest.json', 'icon-192.png', 'icon-512.png', 'sundown-angle.png', 'speaker.js'
 )
 foreach ($file in $siteFiles) {
@@ -50,16 +51,17 @@ $bytecode = Join-Path $build 'classes.jar'
 $aapt2 = Join-Path $buildToolsPath 'aapt2.exe'
 Invoke-BuildTool $aapt2 @('compile', '--dir', $res, '-o', $flatResources)
 Invoke-BuildTool $aapt2 @('link', '-I', $androidPlatform, '--manifest', (Join-Path $PSScriptRoot 'AndroidManifest.xml'),
-    '-A', $assets, '-o', $unsigned, $flatResources)
+    '-o', $unsigned, $flatResources)
 Invoke-BuildTool 'javac' @('--release', '11', '-classpath', $androidPlatform, '-d', $classes,
     (Join-Path $PSScriptRoot 'MainActivity.java'))
 Invoke-BuildTool 'jar' @('--create', '--file', $bytecode, '-C', $classes, '.')
 Invoke-BuildTool (Join-Path $buildToolsPath 'd8.bat') @('--release', '--min-api', '30',
     '--lib', $androidPlatform, '--output', $build, $bytecode)
-Invoke-BuildTool 'jar' @('--update', '--file', $unsigned, '-C', $build, 'classes.dex')
+Invoke-BuildTool 'jar' @('--update', '--file', $unsigned, '-C', $build, 'classes.dex', '-C', $build, 'assets')
 Invoke-BuildTool (Join-Path $buildToolsPath 'zipalign.exe') @('-f', '4', $unsigned, $aligned)
 New-Item -ItemType Directory -Force (Split-Path $output -Parent) | Out-Null
 $signer = Join-Path $buildToolsPath 'apksigner.bat'
 Invoke-BuildTool $signer @('sign', '--ks', $signingKey, '--ks-key-alias', $KeyAlias,
     '--ks-pass', 'env:LOW_END_LAB_KEYSTORE_PASSWORD', '--v4-signing-enabled', 'false', '--out', $output, $aligned)
 Invoke-BuildTool $signer @('verify', '--verbose', '--print-certs', $output)
+
